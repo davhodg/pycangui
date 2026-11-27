@@ -31,6 +31,7 @@ body:
       label: Adapter
       options:
         - None -- a virtual channel or the demo device
+        - CANsub
         - IXXAT
         - Kvaser
         - PCAN
