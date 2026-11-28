@@ -3,6 +3,7 @@
   "plugins": [],
   "include": [
     "https://raw.githubusercontent.com/davhodg/pycangui-cia402/master/plugins.json",
-    "https://raw.githubusercontent.com/davhodg/pycangui-ethercat/master/plugins.json"
+    "https://raw.githubusercontent.com/davhodg/pycangui-ethercat/master/plugins.json",
+    "https://raw.githubusercontent.com/davhodg/pycangui-a2l-gen/master/plugins.json"
   ]
 }

@@ -67,7 +67,7 @@ pip install "pycangui[all]"
 - **Plugins** that add a pane of their own, from the plugin lists in *Manage plugins* or a zip:
   - [Motor control (CiA 402)](https://github.com/davhodg/pycangui-cia402): drives a motor controller -- its state, its mode, its target and what it is doing.
   - [EtherCAT](https://github.com/davhodg/pycangui-ethercat): scans a ring, sets the slaves' states, reads and writes their objects, and runs their process data. Its drives can be run from the CiA 402 plugin.
-  - [A2L generator](https://github.com/davhodg/pycangui-a2l-gen): creates an A2L file from the ECU's ELF, updates it after a rebuild, and checks it. Not released yet.
+  - [A2L generator](https://github.com/davhodg/pycangui-a2l-gen): creates an A2L file from the ECU's ELF, updates it after a rebuild, and checks it.
 - **Simulated nodes**: devices written as Python files, on a virtual bus or standing on a real adapter, and gateways between channels. A demo device that answers CANopen, UDS, J1939, XCP and CCP comes with pycangui.
 - **Workspaces**: one for each device or project you work on, holding its hooks, EDS files, databases, channels and layout, and exported as one zip.
 
