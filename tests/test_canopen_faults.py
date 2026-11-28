@@ -526,3 +526,15 @@ def test_the_node_list_shows_which_fault_rather_than_which_category(app, window)
 
     show(window, faults.FaultState(7, register=0x02))
     assert "current" in view._node_item(7).text(COL_ERROR), "no hook, so the category"
+
+
+def test_an_emergency_reaches_signals_and_plot(app, window):
+    from pycangui.canopen.emcy import signal_key
+
+    window.canopen.emcy.emit(emcy(5, 0x2310))
+    app.processEvents()
+    series = window.signals.get(signal_key(5))
+    assert series is not None and series.latest == 0x2310
+    window.canopen.emcy.emit(emcy(5, 0x0000))
+    app.processEvents()
+    assert series.latest == 0

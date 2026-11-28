@@ -174,3 +174,33 @@ def test_the_export_carries_the_state_and_the_raw_register():
     assert rows[1][5] == "06", "the byte itself"
     assert "current" in rows[1][6], "and what it decodes to, beside it"
     assert rows[1][7] == "01 02"
+
+
+# --- into Signals and Plot ---------------------------------------------------------------
+def test_an_emergency_is_its_code_in_signals_until_the_reset(app):
+    from pycangui.canopen.emcy import signal_key, to_signals
+    from pycangui.core.signals import SignalHub
+
+    hub = SignalHub()
+    to_signals(hub, make(5, 0x2310), 1.0)
+    series = hub.get(signal_key(5))
+    # Up from 0 at the moment it came: a step, not a slope from nothing.
+    assert list(series.times) == [1.0, 1.0] and list(series.values) == [0.0, 0x2310]
+    to_signals(hub, make(5, 0x2310), 1.5)  # the same again changes nothing
+    to_signals(hub, make(5, 0x3210), 2.0)
+    to_signals(hub, make(5, 0x0000), 3.0)
+    assert list(series.times) == [1.0, 1.0, 2.0, 2.0, 3.0, 3.0]
+    assert list(series.values) == [0.0, 0x2310, 0x2310, 0x3210, 0x3210, 0.0]
+    assert set(series.choices) == {0, 0x2310, 0x3210}, "each code that came is named"
+    assert series.choices[0x2310] != series.choices[0x3210]
+
+
+def test_each_node_has_its_own_and_a_first_reset_is_no_step(app):
+    from pycangui.canopen.emcy import signal_key, to_signals
+    from pycangui.core.signals import SignalHub
+
+    hub = SignalHub()
+    to_signals(hub, make(1, 0x0000), 1.0)
+    to_signals(hub, make(2, 0x4210), 1.0)
+    assert list(hub.get(signal_key(1)).values) == [0.0]
+    assert hub.get(signal_key(2)).latest == 0x4210

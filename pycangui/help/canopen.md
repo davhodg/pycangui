@@ -452,6 +452,14 @@ register byte beside its decoding, and the manufacturer bytes -- something to
 attach to a report or send to a maker. **Clear** empties pycangui's record and
 does not touch what the nodes kept, which is the next section.
 
+**Each node's emergencies are a signal** in Signals and Plot, *EMCY* under
+*Node 5*: the error code of the last emergency, back to 0 when the node sends
+its reset. Tick it to plot it beside the currents and voltages around the
+fault, export it, or send it over [UDP multicast](udp-multicast.md) for another
+program -- pyscopegui -- to trigger a capture on. Each code that has come is
+named, so with *Value names on axis* on, the plot marks its axis *2310
+Continuous over current* rather than 8976.
+
 ### Faults: what the node says when asked
 
 The *Emergencies* tab holds what was broadcast **while pycangui was

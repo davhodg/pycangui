@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
 )
 
 from pycangui import APP_NAME, __version__
+from pycangui.canopen import emcy
 from pycangui.canopen.manager import CanopenManager
 from pycangui.core import (
     cli,
@@ -533,6 +534,7 @@ class MainWindow(QMainWindow):
         self.recorder.note.connect(self.events.information)
         self.canopen.rpdos_read.connect(lambda _n: self._refresh_transmit_sources())
         self.canopen.pdo_update.connect(self._on_pdo_update)
+        self.canopen.emcy.connect(self._on_emcy)
         self.channels.frames.connect(self._count_frames)
         self.channels.state_changed.connect(self._on_channel_state)
         # Queued: disconnected is emitted *before* the bus is torn down, so
@@ -3173,6 +3175,15 @@ class MainWindow(QMainWindow):
     def _is_new_to_signals(self, group: str, values: dict) -> bool:
         """Whether this is the first of a message's values to reach the signal list."""
         return any(self.signals.get(f"{group}/{name}") is None for name in values)
+
+    @Slot(object)
+    def _on_emcy(self, emergency) -> None:
+        """A node's emergency into Signals and Plot, as its error code (see emcy.to_signals).
+
+        On the bus clock when it reached this window, as a PDO's values are: the
+        frame's own time stamp is the adapter's, on another clock.
+        """
+        emcy.to_signals(self.signals, emergency, self.bus.now())
 
     def _name_values(self, group: str, choices: dict[str, dict[int, str]]) -> None:
         """Tell the signal list what a message's values mean, where they are named."""

@@ -140,6 +140,47 @@ def describe_register(register: int) -> str:
     return ", ".join(names) if names else "unknown"
 
 
+#: The signal an emergency goes into, under its node in Signals and Plot.
+SIGNAL = "EMCY"
+
+
+def signal_key(node_id: int) -> str:
+    """Where a node's emergencies are in Signals and Plot: beside its polled objects."""
+    return f"Node {node_id}/{SIGNAL}"
+
+
+def to_signals(hub, emergency: Emcy, t: float) -> None:
+    """An emergency as a value in Signals and Plot: its error code, 0 after a reset.
+
+    One signal for each node, so one tick plots it, exports it or sends it over
+    UDP for another program -- pyscopegui -- to trigger on. Each code that has
+    come is named, so the plot can mark its axis with what the code means.
+
+    The value holds until the next emergency, so the change is drawn as a step:
+    the value before is put in again at the same moment, just ahead of the new
+    one. Without it a plot draws a slope from one emergency to the next, as if
+    the fault had come on slowly.
+    """
+    key = signal_key(emergency.node_id)
+    group, name = key.split("/", 1)
+    series = hub.get(key)
+    before = series.latest if series is not None else None
+    if before is None:  # no fault until now: the step is up from 0
+        hub.push(group, name, t, 0.0)
+        before = 0.0
+    elif before != emergency.code:
+        hub.push(group, name, t, before)
+    if before != emergency.code:
+        hub.push(group, name, t, float(emergency.code))
+    series = hub.get(key)
+    names = dict(series.choices)
+    names.setdefault(0, f"0000 {describe_code(0)}")
+    names[emergency.code] = f"{emergency.code:04X} {emergency.description}"
+    if names != series.choices:
+        hub.set_choices(key, names)
+    hub.updated.emit()
+
+
 #: What an emergency is now, as against what it was when it arrived. The
 #: distinction is the whole point of keeping a list: an arrival log answers
 #: "what happened", and the question in front of somebody with a machine

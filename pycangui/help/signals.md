@@ -47,7 +47,9 @@ name and the **Signals and Plot** pane lists every signal with its live value.
 CANopen PDO values appear there too, a node's TPDOs and the RPDOs it is
 sent -- except a PDO a loaded database also describes, which is listed once,
 as the database decodes it: the database has the names and scaling, and the
-PDO decode would put the same frame beside it with raw numbers. Removing a
+PDO decode would put the same frame beside it with raw numbers. A node's
+emergencies are there too, as one *EMCY* signal under the node: see
+*Emergencies* in [CANopen](canopen.md). Removing a
 database takes its signals off the list and the plot, and a PDO it described
 comes back as the PDO decode has it. Tick *Plot Y1* on any signal to draw it
 alongside the list; drag the splitter to give the plot the whole pane, or the
