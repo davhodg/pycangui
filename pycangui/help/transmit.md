@@ -53,6 +53,12 @@ stopping a set of cyclic messages is one keypress rather than one tick per row.
 *Send selected*, *Counter / checksum...* and *Remove selected* are greyed
 until a message is selected.
 
+**Put the rows in order** by dragging them, or with Alt+Up and Alt+Down, which
+move every selected row one place. A row goes between two messages, never into
+one. A row moved, or one with a row above it removed, goes on as it was: still
+repeating if it was, and its counter counting on rather than starting again.
+The order is kept with the list.
+
 ## Counters and checksums
 
 A message that carries a rolling counter and a checksum over its own bytes is

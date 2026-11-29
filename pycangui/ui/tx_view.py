@@ -29,7 +29,16 @@ from collections.abc import Callable
 from pathlib import Path
 
 import can
-from PySide6.QtCore import QEvent, QModelIndex, QPersistentModelIndex, Qt, QTimer, Signal, Slot
+from PySide6.QtCore import (
+    QEvent,
+    QItemSelectionModel,
+    QModelIndex,
+    QPersistentModelIndex,
+    Qt,
+    QTimer,
+    Signal,
+    Slot,
+)
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -425,6 +434,38 @@ class RpdoPicker(QDialog):
         return self.choices[row] if 0 <= row < len(self.choices) else None
 
 
+class _Rows(QTreeWidget):
+    """The list, its rows moved by dragging them: whole messages, between messages.
+
+    The drop is told rather than done. Left to Qt, a message dropped onto
+    another one would become one of its signals, and a signal could be dragged
+    out of its message on its own.
+    """
+
+    #: Rows were dropped here: where the row at this position now is (the
+    #: number of rows for the end).
+    dropped = Signal(int)
+
+    def dropEvent(self, event) -> None:
+        if event.source() is not self:
+            event.ignore()
+            return
+        at = event.position().toPoint()
+        target = self.itemAt(at)
+        if target is None:
+            row = self.topLevelItemCount()
+        else:
+            top = target if target.parent() is None else target.parent()
+            row = self.indexOfTopLevelItem(top)
+            # Below the middle of a message, or onto one of its signals: after it.
+            if target is not top or at.y() > self.visualItemRect(top).center().y():
+                row += 1
+        # Not a move to Qt, or it would remove the rows it thinks it has copied.
+        event.setDropAction(Qt.IgnoreAction)
+        event.accept()
+        self.dropped.emit(row)
+
+
 class TxView(QWidget):
     #: Stop all was pressed here. Emitted rather than acted on across
     #: panes, because a transmit list has no business knowing that there are
@@ -455,14 +496,19 @@ class TxView(QWidget):
         #: built by a plugin or stood up in a test has no hooks, and every
         #: checksum in the list then comes from the named algorithms.
         self.hooks = hooks
-        self._tasks: dict[int, object] = {}  # top-level row -> periodic task
+        #: Each repeating message's periodic task, by its row's item: the
+        #: item rather than its number, so a row moved or one above it removed
+        #: keeps sending, with no restart.
+        self._tasks: dict[QTreeWidgetItem, object] = {}
         #: How many frames each row has sent, which is what the counter counts.
         #: Counted from python-can's sending thread as well as from here.
-        self._sent: dict[int, int] = {}
+        self._sent: dict[QTreeWidgetItem, int] = {}
         self._counting = threading.Lock()
         self._loading = False
 
-        self.tree = QTreeWidget()
+        self.tree = _Rows()
+        self.tree.setDragDropMode(QAbstractItemView.InternalMove)
+        self.tree.dropped.connect(lambda to: self.move_rows(self._selected_rows(), to))
         self.tree.setHeaderLabels(HEADERS)
         self.tree.headerItem().setToolTip(COL_ID, ID_TIP)
         self.tree.headerItem().setToolTip(COL_FIELDS, FIELDS_TIP)
@@ -486,6 +532,7 @@ class TxView(QWidget):
             "Tick Cyclic to send it over and over at its period.\n"
             "Select several rows and press space to tick or untick them together;\n"
             "Ctrl+A selects the lot.\n"
+            "Drag rows, or press Alt+Up / Alt+Down, to put them in order.\n"
             "Expand a DBC or RPDO row to edit its signals in physical units."
         )
 
@@ -685,8 +732,56 @@ class TxView(QWidget):
         for row in rows:
             if row is not None:
                 self._stop_row(row)
-                self.tree.takeTopLevelItem(row)
-        self._rebuild_tasks()
+                with self._counting:
+                    self._sent.pop(self.tree.takeTopLevelItem(row), None)
+        self._save()
+
+    def _selected_rows(self) -> list[int]:
+        """The rows with something selected in them, a message or its signals."""
+        return sorted({r for i in self.tree.selectedItems() if (r := self._row_of(i)) is not None})
+
+    def move_rows(self, rows, to: int) -> None:
+        """Rows moved, in the order they were, to where row ``to`` is now
+        (the number of rows for the end).
+
+        Each goes on doing what it did. Repeating and a counter's count belong
+        to the row, so a message moved goes on sending, counting on from where
+        it was.
+        """
+        moving = set(rows)
+        staying = [self.item(r) for r in range(self.message_count()) if r not in moving]
+        at = sum(1 for r in range(min(to, self.message_count())) if r not in moving)
+        self._arrange(staying[:at] + [self.item(r) for r in sorted(moving)] + staying[at:])
+
+    def move_selected(self, step: int) -> None:
+        """Alt+Up and Alt+Down: each selected row one place up (-1) or down (1),
+        past the unselected row beside it. A row already at the end stays there,
+        and so do the ones selected with it that it holds up."""
+        order = [self.item(r) for r in range(self.message_count())]
+        picked = {order[r] for r in self._selected_rows()}
+        places = range(1, len(order)) if step < 0 else range(len(order) - 2, -1, -1)
+        for i in places:
+            if order[i] in picked and order[i + step] not in picked:
+                order[i], order[i + step] = order[i + step], order[i]
+        self._arrange(order)
+
+    def _arrange(self, order: list[QTreeWidgetItem]) -> None:
+        """The rows put in this order: the same items, so their state goes with them."""
+        if order == [self.item(r) for r in range(self.message_count())]:
+            return
+        expanded = {item: item.isExpanded() for item in order}
+        selected = self.tree.selectedItems()
+        current, column = self.tree.currentItem(), self.tree.currentColumn()
+        while self.tree.topLevelItemCount():
+            self.tree.takeTopLevelItem(0)
+        self.tree.addTopLevelItems(order)
+        for item in order:
+            item.setExpanded(expanded[item])
+        if current is not None:
+            self.tree.setCurrentItem(current, column, QItemSelectionModel.NoUpdate)
+            self.tree.scrollToItem(current)
+        for item in selected:
+            item.setSelected(True)
         self._save()
 
     def _row_of(self, item: QTreeWidgetItem) -> int | None:
@@ -842,10 +937,10 @@ class TxView(QWidget):
         """The bytes for this row's next frame, counter and checksum included."""
         return self._frames(row, data, can_id)()
 
-    def _next_count(self, row: int) -> int:
+    def _next_count(self, item: QTreeWidgetItem) -> int:
         with self._counting:
-            sent = self._sent.get(row, 0)
-            self._sent[row] = sent + 1
+            sent = self._sent.get(item, 0)
+            self._sent[item] = sent + 1
         return sent
 
     def _frames(self, row: int, data: bytes, can_id: int) -> Callable[[], bytes]:
@@ -863,9 +958,9 @@ class TxView(QWidget):
         counter, checksum = self.fields(row)
         if counter is None and checksum is None:
             return lambda: data
+        item = self.item(row)
         hook = None
         if checksum is not None and self.hooks is not None:
-            item = self.item(row)
             name = item.text(COL_NAME) or item.data(0, ROLE_MESSAGE) or ""
             hooks = self.hooks
             # A maker's checksum is nobody's standard: the hook decides the
@@ -880,7 +975,7 @@ class TxView(QWidget):
             # anybody asked what the checksum over them should be. Handing over
             # the payload as typed would be the very trap the ordering exists
             # to avoid, one layer further out.
-            counted = tx_fields.apply(data, counter, None, sent=self._next_count(row))
+            counted = tx_fields.apply(data, counter, None, sent=self._next_count(item))
             computed = hook(counted) if hook is not None else None
             return tx_fields.apply(counted, None, checksum, computed=computed)
 
@@ -924,7 +1019,7 @@ class TxView(QWidget):
                     values,
                     counter,
                     checksum,
-                    sent=self._next_count(row),
+                    sent=self._next_count(item),
                     counter_bits=counter_bits,
                     hook=hook,
                     checksum_bits=checksum_bits,
@@ -1070,7 +1165,7 @@ class TxView(QWidget):
         self._mark_bytes(row)
         # Restart it if it was running: which timer it belongs on has just
         # changed, and so has the payload.
-        if row in self._tasks:
+        if self.item(row) in self._tasks:
             self._stop_row(row)
             self._start_row(row)
         self._save()
@@ -1100,9 +1195,7 @@ class TxView(QWidget):
 
     @Slot()
     def send_selected(self) -> None:
-        for row in sorted(
-            {r for i in self.tree.selectedItems() if (r := self._row_of(i)) is not None}
-        ):
+        for row in self._selected_rows():
             self.send_row(row)
 
     def eventFilter(self, watched, event):
@@ -1112,17 +1205,19 @@ class TxView(QWidget):
         to be in the Cyclic column. Selecting a run of rows and pressing space
         is how you start or stop a whole set of messages at once.
         """
-        if (
-            watched is self.tree
-            and event.type() == QEvent.KeyPress
-            and event.key() == Qt.Key_Space
-            and self._toggle_selected_cyclic()
-        ):
+        if watched is not self.tree or event.type() != QEvent.KeyPress:
+            return super().eventFilter(watched, event)
+        if event.key() == Qt.Key_Space and self._toggle_selected_cyclic():
+            return True
+        # Arrows come with the keypad modifier on some keyboards and systems.
+        alt = event.modifiers() & ~Qt.KeypadModifier == Qt.AltModifier
+        if alt and event.key() in (Qt.Key_Up, Qt.Key_Down):
+            self.move_selected(-1 if event.key() == Qt.Key_Up else 1)
             return True
         return super().eventFilter(watched, event)
 
     def _toggle_selected_cyclic(self) -> bool:
-        rows = sorted({r for i in self.tree.selectedItems() if (r := self._row_of(i)) is not None})
+        rows = self._selected_rows()
         if not rows:
             return False
         # One unticked row among them means "tick them all", so select-all then
@@ -1183,12 +1278,16 @@ class TxView(QWidget):
         if task is None:
             self._set_cyclic(row, False)
             return
-        self._tasks[row] = task
+        self._tasks[self.item(row)] = task
 
     def _stop_row(self, row: int) -> None:
-        task = self._tasks.pop(row, None)
+        self._stop_item(self.item(row))
+
+    def _stop_item(self, item: QTreeWidgetItem) -> None:
+        task = self._tasks.pop(item, None)
         if task is None:
             return
+        row = self.tree.indexOfTopLevelItem(item)
         if (why := stop_task(task)) is not None:
             # Said, never swallowed: where the adapter keeps the time, a task
             # that would not stop is a message still on the bus.
@@ -1197,15 +1296,6 @@ class TxView(QWidget):
                 "adapter times it itself it may still be sending: disconnect the channel, or "
                 "unplug the adapter, to be sure."
             )
-
-    def _rebuild_tasks(self) -> None:
-        """Row numbers shift when rows are removed; restart from the checkboxes."""
-        for task in self._tasks.values():
-            task.stop()
-        self._tasks = {}
-        for row in range(self.message_count()):
-            if self.item(row).checkState(COL_CYCLIC) == Qt.Checked:
-                self._start_row(row)
 
     def _set_cyclic(self, row: int, on: bool) -> None:
         self._loading = True
@@ -1230,9 +1320,9 @@ class TxView(QWidget):
     @Slot()
     def stop_all(self) -> None:
         """Stop everything repeating in *this* list."""
-        for row in [*self._tasks]:
-            self._stop_row(row)
-            self._set_cyclic(row, False)
+        for item in [*self._tasks]:
+            self._stop_item(item)
+            self._set_cyclic(self.tree.indexOfTopLevelItem(item), False)
 
     @Slot()
     def _on_disconnected(self) -> None:
@@ -1244,8 +1334,8 @@ class TxView(QWidget):
         was repeating on it still repeating and no row left to untick.
         """
         stopped = len(self._tasks)
-        for row in [*self._tasks]:
-            self._stop_row(row)
+        for item in [*self._tasks]:
+            self._stop_item(item)
         for row in range(self.message_count()):
             self._set_cyclic(row, False)
         if stopped:
@@ -1277,7 +1367,7 @@ class TxView(QWidget):
                 self._start_row(row)
             else:
                 self._stop_row(row)
-        elif row in self._tasks:  # live edit of a running cyclic message
+        elif self.item(row) in self._tasks:  # live edit of a running cyclic message
             self._stop_row(row)
             self._start_row(row)
         self._save()
@@ -1328,20 +1418,25 @@ class TxView(QWidget):
                 if self.item(row).data(0, ROLE_KIND) in ("dbc", "rpdo"):
                     was = self.item(row).text(COL_ID)
                     self._encode_row(row)
-                    if row in self._tasks and self.item(row).text(COL_ID) != was:
+                    if self.item(row) in self._tasks and self.item(row).text(COL_ID) != was:
                         self._stop_row(row)
                         self._start_row(row)
             return
-        running = [r for r in range(self.message_count()) if r in self._tasks]
-        selected = sorted(
-            {r for i in self.tree.selectedItems() if (r := self._row_of(i)) is not None}
-        )
+        running = [r for r in range(self.message_count()) if self.item(r) in self._tasks]
+        selected = self._selected_rows()
+        # The rows are new items, but the same messages: their counters count on.
+        with self._counting:
+            sent = [self._sent.pop(self.item(r), 0) for r in range(self.message_count())]
         self.stop_all()
         self._loading = True
         self.tree.clear()
         self._loading = False
         for spec in specs:
             self.add_message(spec)
+        with self._counting:
+            for row, count in enumerate(sent[: self.message_count()]):
+                if count:
+                    self._sent[self.item(row)] = count
         for row in running:
             if row < self.message_count():
                 self._set_cyclic(row, True)

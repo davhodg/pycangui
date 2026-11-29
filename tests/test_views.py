@@ -160,7 +160,7 @@ def test_tx_view_send_and_cyclic(app, tmp_path, monkeypatch):
     wait(app, lambda: sum(f.can_id == 0x1A3 for f in received) >= 4)
     view.item(r).setText(COL_DATA, "01 02")  # live edit restarts the task
     wait(app, lambda: any(f.data == b"\x01\x02" for f in received))
-    assert r in view._tasks
+    assert view.cyclic_count() == 1
 
     bad = view.add_message({"kind": "raw", "id": "zz", "data": "00", "period": 10})
     view.send_row(bad)

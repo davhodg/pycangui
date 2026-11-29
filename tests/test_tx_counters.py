@@ -525,7 +525,7 @@ def test_what_was_cyclic_is_cyclic_again_after_the_rows_are_rebuilt(app, dbc_vie
     dbc_view.refresh_sources()
     assert dbc_view.item(row) is not before, "rebuilt"
     assert dbc_view.item(row).checkState(COL_CYCLIC) == Qt.Checked
-    assert row in dbc_view._tasks
+    assert dbc_view.cyclic_count() == 1
     while dbc_listening.recv(timeout=0) is not None:
         pass
     assert len(while_busy(dbc_listening, 0.3)) >= 5, "and frames are going out"

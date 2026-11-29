@@ -81,7 +81,7 @@ def test_a_transmit_row_that_will_not_stop_says_so(app, tmp_path, monkeypatch):
         tx.item(row).setCheckState(COL_CYCLIC, Qt.Checked)
         (entry,) = window.channels.active_bus().cyclic()
         assert entry.owner.startswith("CAN Transmit")
-        task = tx._tasks[row]
+        task = tx._tasks[tx.item(row)]
         real_stop = task.stop
         task.stop = lambda *_a, **_k: (_ for _ in ()).throw(OSError("driver said no"))
         tx.item(row).setCheckState(COL_CYCLIC, Qt.Unchecked)

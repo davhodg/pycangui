@@ -123,7 +123,7 @@ def test_the_node_s_rpdos_read_again_leave_a_cyclic_row_alone(stack):
     wait_until(app, lambda: read and canopen.read_from_node(5) == (True, True))
     view.refresh_sources()  # what the window does when the RPDOs have been read
     assert view.item(row) is item and item.isSelected(), "the same row, still selected"
-    assert row in view._tasks and item.checkState(COL_CYCLIC) == Qt.Checked
+    assert view.cyclic_count() == 1 and item.checkState(COL_CYCLIC) == Qt.Checked
     view.stop_all()
 
 
