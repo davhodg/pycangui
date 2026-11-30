@@ -59,7 +59,13 @@ dependencies = [
     # backends need -- CANable, Lawicel and the other low-cost USB adapters.
     # [pywin32], on Windows only, is how the usb2can backend finds 8devices
     # USB2CAN adapters (through COM).
-    "python-can[serial,pywin32]>=4.4",
+    # 4.6 for python-can-cansub, below.
+    "python-can[serial,pywin32]>=4.6",
+    # The CSS Electronics CANsub, a python-can plugin: its interface is
+    # registered by the package, so installing it is all pycangui needs. MIT,
+    # about 1.8 MB with what it pulls in -- zeroconf (LGPL-2.1+), which finds
+    # a CANsub on the network by mDNS, and requests and wsproto, which talk to it.
+    "python-can-cansub>=2026.9.28",
     "canopen>=2.3",
     "cantools>=39",
     "numpy>=1.26",

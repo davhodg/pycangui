@@ -20,7 +20,7 @@ from pathlib import Path
 
 import sys
 
-from PyInstaller.utils.hooks import collect_submodules, copy_metadata
+from PyInstaller.utils.hooks import collect_data_files, collect_submodules, copy_metadata
 from PyInstaller.utils.win32.versioninfo import (
     FixedFileInfo,
     StringFileInfo,
@@ -145,10 +145,16 @@ DATA = [
     (str(PROJECT / "NOTICE"), "."),
     (str(PROJECT / "THIRD-PARTY-NOTICES.txt"), "."),
     (str(PROJECT / "README.md"), "."),
+    # The certificate a CANsub's is checked against, which the plugin reads as
+    # a file beside its code: without it every CANsub connection is refused.
+    *collect_data_files("python_can_cansub", includes=["*.crt"]),
     # The packages' own records, which About and the diagnostics report read
     # to list what pycangui runs on and which version of each is here.
     # pycangui's names what it requires; recursive follows those, but not
     # into extras, so the ones this build includes are named as well.
+    # python-can also reads them to find plugin interfaces: python-can-cansub's
+    # record, which pycangui's requirements bring in, is what puts CANsub
+    # in the adapter list (its module is a hidden import through BACKENDS).
     *copy_metadata("pycangui", recursive=True),
     *copy_metadata("asammdf", recursive=True),
     *copy_metadata("pyserial"),

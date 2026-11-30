@@ -61,6 +61,23 @@ def selftest() -> int:
     except Exception as exc:
         failures.append(f"can.interfaces: {exc}")
 
+    # CANsub is a python-can plugin, which python-can finds through the
+    # package's metadata: a build without the metadata has no CANsub in the
+    # adapter list, and the loop above, walking that list, cannot notice. The
+    # plugin also checks a CANsub's certificate against a file beside its code.
+    try:
+        import can.interfaces
+
+        if "cansub" not in can.interfaces.BACKENDS:
+            failures.append("cansub: not one of python-can's interfaces")
+        else:
+            from python_can_cansub.cansub import CANSUB_ROOT_CERT
+
+            if not CANSUB_ROOT_CERT.is_file():
+                failures.append(f"{CANSUB_ROOT_CERT.name}: not shipped with this build")
+    except Exception as exc:
+        failures.append(f"python_can_cansub: {exc}")
+
     # asammdf is optional for a pip installation and bundled in a frozen one,
     # so its absence is a failure only here. A build that lost it would turn
     # File > Import signals into a dialog saying the library cannot be

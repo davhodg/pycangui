@@ -13,6 +13,7 @@ since the last version, and comes out in the next one.
 
 - Plugin API 3: devices, and devices a plugin provides by a protocol of its own; settings, Python Console names, hooks, values into Signals and Plot, needed packages (`REQUIRES` and a `lib` folder) and a helper program of a plugin's own, so a plugin imports nothing of pycangui's.
 - A plugin's pane shows the plugin's version on its title bar.
+- The CSS Electronics CANsub, on USB or Ethernet: its python-can plugin is installed with pycangui.
 - CAN Transmit: rows put in order by dragging them, or with Alt+Up and Alt+Down; a row moved keeps repeating and counting.
 - CANopen emergencies in Signals and Plot: one *EMCY* signal for each node, its error code named, 0 after a reset, to plot, export or send over UDP as a trigger.
 - *Manage plugins*: *Check for plugins* reads plugin lists online -- pycangui's, and sites of your own -- to install or update from; any host, checked by sha256.

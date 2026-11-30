@@ -118,6 +118,7 @@ ADAPTER_NAMES = {
     "serial": "serial adapters",
     "slcan": "SLCAN",
     "socketcan": "SocketCAN",
+    "socketcan_vcan": "socketcan_vcan",
     "socketcand": "socketcand",
     "systec": "SYS TEC",
     "udp_multicast": "UDP multicast",

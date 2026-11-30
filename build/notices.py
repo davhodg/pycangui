@@ -41,7 +41,9 @@ License 2.0; see LICENSE and NOTICE.
 This distribution includes the following third party packages, each used
 unmodified and under its own licence. The LGPL licensed components are
 dynamically linked and remain separately replaceable; their sources are
-available from their projects. Only LGPL Qt modules are included -- the
+available from their projects. The same is true of the MPL-2.0 licensed
+components (certifi's root certificates): their sources are available from
+their projects too. Only LGPL Qt modules are included -- the
 GPL-only Qt modules (Qt Charts, Qt Data Visualization, Qt Graphs, Qt Virtual
 Keyboard) are deliberately excluded.
 

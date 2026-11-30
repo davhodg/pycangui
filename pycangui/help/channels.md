@@ -55,6 +55,23 @@ python-can, on this computer or the local network, with no adapter: a channel
 like the others, and how far it reaches is *Tools > Settings > UDP multicast*.
 [UDP multicast](udp-multicast.md) describes both.
 
+## CSS Electronics CANsub
+
+The **cansub** interface comes installed with pycangui. A CANsub connected
+by USB shows up on the computer as a network adapter, so whether it is on
+USB or Ethernet it is reached the same way: by its name, `[DEVICE-ID]-usb.local`
+or `[DEVICE-ID]-eth.local`, with the channel after an `@`, counted from 1
+(`aabbccdd-usb.local@1`). The device ID is on its label.
+
+The **Port** list finds them by mDNS, which listens on UDP port 5353, so the
+first scan can bring up the Windows firewall asking whether pycangui may use
+the network. Refused, the scan finds nothing, but a name typed in still
+connects. A connection is checked against the CANsub's own certificate.
+
+The plugin also brings **socketcan_vcan**, on Linux only: a SocketCAN `vcan`
+whose frames keep the timestamps they were sent with, which is how a CANsub's
+frames are bridged onto a vcan with the device's times for other tools.
+
 ## Bitrates and CAN FD
 
 Bitrates run from 50 kbit/s to 1 Mbit/s.
