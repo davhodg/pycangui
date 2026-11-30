@@ -46,7 +46,7 @@ from dataclasses import dataclass, field, replace
 from itertools import pairwise, product
 from pathlib import Path
 
-from pycangui.xcp import DATATYPES, layouts
+from pycangui.xcp import DATATYPES, CalPage, layouts
 from pycangui.xcp.formula import FormulaError, compile_formula
 
 #: Comments, quoted strings, and everything else up to the next space. A string
@@ -591,6 +591,9 @@ class A2l:
         self.sectors: list[Area] = []
         #: The checksum each protocol's IF_DATA names, by "XCP" or "CCP".
         self.checksums: dict[str, ChecksumInfo] = {}
+        #: Calibration pages, by "XCP" or "CCP": XCP's SEGMENT and PAGE blocks
+        #: in a MEMORY_SEGMENT, CCP's DEFINED_PAGES.
+        self.pages: dict[str, list[CalPage]] = {}
         #: MOD_PAR's EPK: the software version this file was made for, and
         #: where in the slave's memory the slave keeps its own, to compare.
         self.epk: str | None = None
@@ -922,6 +925,9 @@ class A2l:
             self.checksums.setdefault(protocol, info)
         self.memory_segments += _memory_segments(module)
         self.sectors += _sectors(module)
+        for protocol, pages in (("XCP", _xcp_pages(module)), ("CCP", _ccp_pages(module))):
+            if pages:
+                self.pages.setdefault(protocol, pages)
         self._read_groups(module, measurements + characteristics)
         for parameters in _all(module, "MOD_PAR"):
             if self.epk is None and (epk := parameters.after("EPK")):
@@ -1483,6 +1489,57 @@ def _memory_segments(module: _Block) -> list[Area]:
         if kind in NOT_FLASHED:
             area = replace(area, memory=f"{memory} ({kind})")
         found.append(area)
+    return found
+
+
+def _xcp_pages(module: _Block) -> list[CalPage]:
+    """A MEMORY_SEGMENT's ``IF_DATA XCP``: ``SEGMENT index pages extension
+    compression encryption``, and in it ``PAGE index ecu-access read-access
+    write-access``. A page the master may not write says
+    XCP_WRITE_ACCESS_NOT_ALLOWED."""
+    found = []
+    for memory in _all(module, "MEMORY_SEGMENT"):
+        words = memory.fields()
+        address = _integer(words[5]) if len(words) > 6 else None
+        size = (_integer(words[6]) or 0) if len(words) > 6 else 0
+        for segment in _all(memory, "SEGMENT"):
+            numbers = [_integer(w) for w in segment.fields()[:3]]
+            if len(numbers) < 3 or None in numbers:
+                continue
+            index, count, extension = numbers
+            fixed = set()
+            for page in segment.blocks("PAGE"):
+                fields = page.fields()
+                if len(fields) > 3 and fields[3] == "XCP_WRITE_ACCESS_NOT_ALLOWED":
+                    fixed.add(_integer(fields[0]))
+            found += [
+                CalPage(
+                    index,
+                    number,
+                    segment_name=str(words[0]) if words else "",
+                    address=address,
+                    size=size,
+                    extension=extension,
+                    writable=number not in fixed,
+                )
+                for number in range(count)
+            ]
+    return found
+
+
+def _ccp_pages(module: _Block) -> list[CalPage]:
+    """``DEFINED_PAGES number "name" extension address size attributes...``,
+    from CCP's IF_DATA. Only a RAM page is written by the master."""
+    found = []
+    for block in _all(module, "DEFINED_PAGES"):
+        words = block.fields()
+        if len(words) < 5:
+            continue
+        number, extension, address, size = (_integer(w) for w in (words[0], *words[2:5]))
+        if None in (number, extension, address, size):
+            continue
+        writable = any(str(w).startswith("RAM") for w in words[5:])
+        found.append(CalPage(0, number, str(words[1]), "", address, size, extension, writable))
     return found
 
 

@@ -389,7 +389,11 @@ def _rows(tab):
 def test_the_pane_has_a_transfer_tab_with_the_a2ls_areas(xcp, tmp_path):
     manager, _slave = xcp
     view, tab, _agree = _tab(manager, tmp_path, _firmware())
-    assert [view.tabs.tabText(i) for i in range(view.tabs.count())] == ["Parameters", "Transfer"]
+    assert [view.tabs.tabText(i) for i in range(view.tabs.count())] == [
+        "Parameters",
+        "Transfer",
+        "Pages",
+    ]
     assert _rows(tab) == ["application", "header"]
     in_file = [int(tab.table.item(r, 5).text(), 16) for r in range(2)]
     assert in_file == [len(s) for s in _firmware().segments]

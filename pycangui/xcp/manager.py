@@ -27,7 +27,14 @@ from pycangui.core.context import Context
 from pycangui.core.hooks import Hooks
 from pycangui.core.signals import SignalHub
 from pycangui.uds import images
-from pycangui.xcp import DATATYPES, RESOURCE_CAL, checksum, decode_value, encode_value
+from pycangui.xcp import (
+    DATATYPES,
+    RESOURCE_CAL,
+    CalPage,
+    checksum,
+    decode_value,
+    encode_value,
+)
 from pycangui.xcp import transfer as plans
 from pycangui.xcp.a2l import MOST_AT_ONCE, A2l, Area, Parameter
 from pycangui.xcp.engine import DEFAULT_TIMEOUTS, UnsupportedError, XcpEngine, XcpError
@@ -89,6 +96,9 @@ class XcpManager(QObject):
     #: None, and why there is none or None. Every such read gets exactly one,
     #: a failure included -- a custom pane's polling waits on it.
     answered = Signal(str, object, object)
+    #: The calibration pages, as last read: every page, and each segment's
+    #: (ECU's page, master's page) by segment number. Empty for none known.
+    paged = Signal(object, object)
 
     def __init__(self, bus: BusManager, hooks: Hooks, signals: SignalHub, ctx: Context) -> None:
         super().__init__()
@@ -113,6 +123,9 @@ class XcpManager(QObject):
         bus.disconnected.connect(lambda: self.set_connected(False))
         #: Measurement polling waits while pycangui's own traffic is paused.
         self._paused = False
+        #: The calibration pages, and which each segment is on: see ``paged``.
+        self.pages: list[CalPage] = []
+        self.active: dict[int, tuple[int | None, int | None]] = {}
         if (pause := getattr(ctx, "pause", None)) is not None:
             self._paused = pause.paused
             pause.changed.connect(self.set_paused)
@@ -162,6 +175,18 @@ class XcpManager(QObject):
             self.engine = None
             self.result.emit(f"Calibration engine {self.component_name!r} failed: {exc}")
         self._apply_padding()
+        self._apply_pages()
+
+    def _apply_pages(self) -> None:
+        """The A2L's calibration pages for this engine's protocol, given to it:
+        CCP knows its pages only from them."""
+        if self.engine is None:
+            return
+        pages = self.a2l.pages.get(self.protocol, []) if self.a2l is not None else []
+        try:
+            self.engine.known_pages = tuple(pages)
+        except AttributeError:
+            pass  # an engine of your own that keeps no such thing
 
     def _apply_padding(self) -> None:
         """What the A2L says about talking to the slave, given to the engine:
@@ -186,7 +211,7 @@ class XcpManager(QObject):
                 text = fn()
                 if text:
                     self.result.emit(text)
-            except XcpError as exc:
+            except (XcpError, UnsupportedError) as exc:
                 self.result.emit(f"{label}: {exc}")
             except seedkey.SeedKeyError as exc:
                 # Its own clause because XcpError is a slave's error code
@@ -226,6 +251,7 @@ class XcpManager(QObject):
             self.set_connected(True)
             order = "big-endian" if info.big_endian else "little-endian"
             elements = f", {info.granularity}-byte elements" if info.granularity > 1 else ""
+            elements += f", {info.blocks}" if getattr(info, "blocks", "") else ""
             locked = f", locked: {info.resource_names(info.protection)}" if info.protection else ""
             said = (
                 f"{self.protocol} connected ({self.component_name}): resources "
@@ -239,6 +265,13 @@ class XcpManager(QObject):
             except (XcpError, TimeoutError, ValueError) as exc:
                 epk = f"EPK not read: {exc or type(exc).__name__}"
             said += f"; {self._identify()}" if self._identify_wanted() else ""
+            # Which page is in use, where the A2L says there are pages: a
+            # slave without them is not asked, and connecting does not wait.
+            if getattr(self.engine, "known_pages", ()):
+                try:
+                    said += f"; {self._read_pages()}"
+                except (XcpError, TimeoutError, UnsupportedError) as exc:
+                    said += f"; pages not read: {exc or type(exc).__name__}"
             return f"{said}; {epk}" if epk else said
 
         self._submit("CONNECT", fn)
@@ -261,6 +294,8 @@ class XcpManager(QObject):
         if not on:
             self._poll_timer.stop()
             self._polled.clear()
+            self.pages, self.active = [], {}
+            self.paged.emit([], {})
         self.connected.emit(on)
 
     @property
@@ -281,6 +316,73 @@ class XcpManager(QObject):
             return f"{self.protocol} resource 0x{resource:02X} unlocked{still}"
 
         self._submit("UNLOCK", fn)
+
+    # --- calibration pages ------------------------------------------------------------
+    def read_pages(self) -> None:
+        """Ask which calibration pages there are and which are in use."""
+        self._submit("Pages", self._read_pages)
+
+    def _read_pages(self) -> str:
+        self.pages = self.engine.pages()
+        self._read_active()
+        return self.pages_said()
+
+    def _read_active(self) -> None:
+        segments = sorted({page.segment for page in self.pages})
+        self.active = {segment: self.engine.get_page(segment) for segment in segments}
+        self.paged.emit(list(self.pages), dict(self.active))
+
+    def page_named(self, segment: int, number: int | None) -> str:
+        if number is None:
+            return "a page the A2L does not list"
+        for page in self.pages:
+            if (page.segment, page.number) == (segment, number):
+                return page.shown
+        return f"page {number}"
+
+    def pages_said(self) -> str:
+        """How many pages there are and which each segment is on, in words."""
+        count = len(self.pages)
+        return f"{count} calibration page{'s' * (count != 1)}, {self.pages_on()}"
+
+    def pages_on(self) -> str:
+        """Which page each segment is on, in words."""
+        apart = getattr(self.engine, "pages_apart", True)
+        parts = []
+        for segment, (ecu, xcp) in sorted(self.active.items()):
+            if not apart or ecu == xcp:
+                on = self.page_named(segment, ecu)
+            else:
+                ecu_on, xcp_on = self.page_named(segment, ecu), self.page_named(segment, xcp)
+                on = f"the ECU on {ecu_on}, {self.protocol} on {xcp_on}"
+            parts.append(f"segment {segment} {on}" if len(self.active) > 1 else on)
+        return "; ".join(parts) or "none in use"
+
+    def set_page(
+        self, segment: int, page: int, ecu: bool = True, xcp: bool = True, every: bool = False
+    ) -> None:
+        """Switch a segment, or every one, to a page: for the ECU, for the
+        master, or both. Values already read came from the page before."""
+
+        def fn() -> str:
+            self.engine.set_page(segment, page, ecu=ecu, xcp=xcp, every=every)
+            self._read_active()
+            return f"Page: {self.pages_said()}"
+
+        self._submit("Page", fn)
+
+    def copy_page(self, segment: int, source: int, target: int) -> None:
+        """Copy one page of a segment over another: the reference page over
+        the working page, usually, to start again from what shipped."""
+
+        def fn() -> str:
+            self.engine.copy_page(segment, source, target)
+            return (
+                f"Page: {self.page_named(segment, source)} copied over "
+                f"{self.page_named(segment, target)}"
+            )
+
+        self._submit("Copy page", fn)
 
     def _key_for(self, resource: int, seed: bytes) -> bytes:
         """The hook first, then the seed and key DLL.
@@ -371,6 +473,7 @@ class XcpManager(QObject):
         }
         if not self._polled:
             self._poll_timer.stop()
+        self._apply_pages()
         self.a2l_loaded.emit(len(self.a2l.parameters))
         where = workspace_files.shown(path, self._ctx.workspace_dir)
         self.result.emit(
@@ -410,6 +513,7 @@ class XcpManager(QObject):
         self.a2l = None
         self._polled.clear()
         self._apply_padding()
+        self._apply_pages()
         self.a2l_loaded.emit(0)
 
     # --- read / write ------------------------------------------------------------------

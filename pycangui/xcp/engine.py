@@ -27,27 +27,45 @@ from pycangui.core.components import register_component
 from pycangui.xcp import (
     CMD_BUILD_CHECKSUM,
     CMD_CONNECT,
+    CMD_COPY_CAL_PAGE,
     CMD_DISCONNECT,
     CMD_DOWNLOAD,
+    CMD_DOWNLOAD_NEXT,
+    CMD_GET_CAL_PAGE,
+    CMD_GET_COMM_MODE_INFO,
     CMD_GET_ID,
+    CMD_GET_PAG_PROCESSOR_INFO,
+    CMD_GET_PAGE_INFO,
     CMD_GET_SEED,
+    CMD_GET_SEGMENT_INFO,
     CMD_GET_STATUS,
     CMD_PROGRAM,
     CMD_PROGRAM_CLEAR,
+    CMD_PROGRAM_NEXT,
     CMD_PROGRAM_RESET,
     CMD_PROGRAM_START,
+    CMD_SET_CAL_PAGE,
     CMD_SET_MTA,
     CMD_SHORT_UPLOAD,
     CMD_SYNCH,
     CMD_UNLOCK,
     CMD_UPLOAD,
+    COMM_MASTER_BLOCK,
+    COMM_OPTIONAL,
+    COMM_SLAVE_BLOCK,
     ERR_CMD_BUSY,
+    ERR_CMD_UNKNOWN,
     ERROR_CODES,
     EV_CMD_PENDING,
+    PAGE_ALL,
+    PAGE_ECU,
+    PAGE_XCP,
+    PAGE_XCP_WRITES,
     PID_ERR,
     PID_EV,
     PID_RES,
     RESOURCE_PGM,
+    CalPage,
     ConnectInfo,
 )
 
@@ -121,23 +139,42 @@ REPEATED = {
     CMD_PROGRAM_START,
     CMD_PROGRAM_CLEAR,
     CMD_PROGRAM,
+    CMD_GET_PAG_PROCESSOR_INFO,
+    CMD_GET_SEGMENT_INFO,
+    CMD_GET_PAGE_INFO,
+    CMD_GET_CAL_PAGE,
+    CMD_SET_CAL_PAGE,
+    CMD_COPY_CAL_PAGE,
 }
 #: Commands by number, for saying which one went unanswered.
 _NAMES = {
     CMD_CONNECT: "CONNECT",
     CMD_DISCONNECT: "DISCONNECT",
     CMD_GET_STATUS: "GET_STATUS",
+    CMD_GET_COMM_MODE_INFO: "GET_COMM_MODE_INFO",
     CMD_GET_ID: "GET_ID",
     CMD_SET_MTA: "SET_MTA",
     CMD_UPLOAD: "UPLOAD",
     CMD_SHORT_UPLOAD: "SHORT_UPLOAD",
     CMD_BUILD_CHECKSUM: "BUILD_CHECKSUM",
     CMD_DOWNLOAD: "DOWNLOAD",
+    CMD_DOWNLOAD_NEXT: "DOWNLOAD_NEXT",
     CMD_PROGRAM_START: "PROGRAM_START",
     CMD_PROGRAM_CLEAR: "PROGRAM_CLEAR",
     CMD_PROGRAM: "PROGRAM",
+    CMD_PROGRAM_NEXT: "PROGRAM_NEXT",
     CMD_PROGRAM_RESET: "PROGRAM_RESET",
+    CMD_GET_PAG_PROCESSOR_INFO: "GET_PAG_PROCESSOR_INFO",
+    CMD_GET_SEGMENT_INFO: "GET_SEGMENT_INFO",
+    CMD_GET_PAGE_INFO: "GET_PAGE_INFO",
+    CMD_GET_CAL_PAGE: "GET_CAL_PAGE",
+    CMD_SET_CAL_PAGE: "SET_CAL_PAGE",
+    CMD_COPY_CAL_PAGE: "COPY_CAL_PAGE",
 }
+#: The most elements one UPLOAD, DOWNLOAD or PROGRAM can ask for: its count is a byte.
+MOST_ELEMENTS = 255
+#: What a command's first packet is followed by in a block of them.
+_NEXT = {CMD_DOWNLOAD: CMD_DOWNLOAD_NEXT, CMD_PROGRAM: CMD_PROGRAM_NEXT}
 #: GET_ID's request types: text, and the A2L's name without its path.
 ID_TEXT = 0
 ID_A2L_NAME = 1
@@ -247,6 +284,35 @@ class XcpEngine(ABC):
         """
         raise UnsupportedError(f"this {self.protocol} engine cannot build a checksum")
 
+    # --- calibration pages: optional -------------------------------------------------
+    #: The pages the A2L lists for this protocol, given by the manager. CCP
+    #: needs them, since only the A2L says where its pages are; XCP asks the
+    #: slave, and takes from them what the slave does not say.
+    known_pages: tuple[CalPage, ...] = ()
+    #: Whether the ECU and the master can be on different pages, as XCP's
+    #: can. A CCP slave has one active page, which both use.
+    pages_apart = True
+
+    def pages(self) -> list[CalPage]:
+        """Every calibration page the slave has, segment by segment."""
+        raise UnsupportedError(f"this {self.protocol} engine cannot switch calibration pages")
+
+    def get_page(self, segment: int) -> tuple[int | None, int | None]:
+        """The page of ``segment`` the ECU works from and the one the master
+        reads and writes, by number; None for one that is not a known page."""
+        raise UnsupportedError(f"this {self.protocol} engine cannot switch calibration pages")
+
+    def set_page(
+        self, segment: int, page: int, ecu: bool = True, xcp: bool = True, every: bool = False
+    ) -> None:
+        """Switch ``segment`` -- or with ``every``, every segment -- to ``page``,
+        for the ECU, the master or both."""
+        raise UnsupportedError(f"this {self.protocol} engine cannot switch calibration pages")
+
+    def copy_page(self, segment: int, source: int, target: int) -> None:
+        """Copy one page of ``segment`` over another."""
+        raise UnsupportedError(f"this {self.protocol} engine cannot copy calibration pages")
+
     def owns_frame(self, frame: Frame) -> str | None:
         """Optional: label a frame for the trace ("XCP cmd" / "XCP resp")."""
         return None
@@ -326,6 +392,9 @@ class NativeCanEngine(XcpEngine):
         self.info: ConnectInfo | None = None
         #: The largest command packet while programming, from PROGRAM_START.
         self._max_cto_pgm = 8
+        #: Whether PROGRAM goes in blocks, and their most packets and spacing,
+        #: from PROGRAM_START: programming has block modes of its own.
+        self._pgm_block = (False, 0, 0)
         #: T1 to T7, in seconds: the A2L's PROTOCOL_LAYER, where the manager has one.
         self.timeouts = dict(DEFAULT_TIMEOUTS)
         self._answers = AnswerTap(bus, self)
@@ -353,7 +422,28 @@ class NativeCanEngine(XcpEngine):
         mta: tuple[int, int] | None = None,
         repeat: bool = True,
     ) -> bytes:
+        """Send a command and wait for its answer: see ``block``."""
+        return self.block(pid, payload, timeout=timeout, mta=mta, repeat=repeat)[0]
+
+    def block(
+        self,
+        pid: int,
+        payload: bytes = b"",
+        *,
+        then: list[bytes] = (),
+        answers: int = 1,
+        gap: float = 0.0,
+        timeout: float | None = None,
+        mta: tuple[int, int] | None = None,
+        repeat: bool = True,
+    ) -> list[bytes]:
         """Send a command and wait for its answer, recovering as XCP says to.
+
+        In block mode a command is more than one packet, or its answer is:
+        ``then`` are the packets that follow the first, ``gap`` seconds apart,
+        unanswered until the last (a DOWNLOAD's DOWNLOAD_NEXTs); ``answers``
+        is how many packets the answer comes in (a block UPLOAD's). A block
+        that goes wrong anywhere is sent again whole, from where it started.
 
         An answer that does not come in time is followed by a SYNCH, which puts
         the slave back to waiting for a command, and the command is sent
@@ -369,7 +459,7 @@ class NativeCanEngine(XcpEngine):
         lost = busy = 0
         while True:
             try:
-                return self._exchange(pid, payload, wait)
+                return self._exchange(pid, payload, wait, then, answers, gap)
             except TimeoutError:
                 if not repeat or pid not in REPEATED or lost >= REPEATS:
                     raise
@@ -396,15 +486,26 @@ class NativeCanEngine(XcpEngine):
         except (XcpError, TimeoutError):
             pass
 
-    def _exchange(self, pid: int, payload: bytes, timeout: float) -> bytes:
-        """One command and its answer, nothing more."""
+    def _exchange(
+        self,
+        pid: int,
+        payload: bytes,
+        timeout: float,
+        then: list[bytes] = (),
+        answers: int = 1,
+        gap: float = 0.0,
+    ) -> list[bytes]:
+        """One command and its answer, nothing more: each packet's data, the
+        PID taken off."""
         while not self._responses.empty():  # drop stale responses
             self._responses.get_nowait()
-        frame = bytes([pid]) + payload
-        if self.pad:
-            frame = frame.ljust(CAN_FRAME, b"\x00")
-        self._bus.send(self.cmd_id, frame, extended=self.extended)
-        while True:
+        self._send(bytes([pid]) + payload)
+        for packet in then:
+            if gap:
+                time.sleep(gap)  # the slave's MIN_ST
+            self._send(packet)
+        got = []
+        while len(got) < answers:
             try:
                 data = self._responses.get(timeout=timeout)
             except queue.Empty as exc:
@@ -412,13 +513,19 @@ class NativeCanEngine(XcpEngine):
             if not data:
                 raise TimeoutError
             # A slave busy erasing says so, and is waited for again.
-            if not (data[0] == PID_EV and len(data) > 1 and data[1] == EV_CMD_PENDING):
-                break
-        if data[0] == PID_ERR:
-            raise XcpError(data[1] if len(data) > 1 else 0x31)
-        if data[0] != PID_RES:
-            raise XcpError(0x31)
-        return bytes(data[1:])
+            if data[0] == PID_EV and len(data) > 1 and data[1] == EV_CMD_PENDING:
+                continue
+            if data[0] == PID_ERR:
+                raise XcpError(data[1] if len(data) > 1 else 0x31)
+            if data[0] != PID_RES:
+                raise XcpError(0x31)
+            got.append(bytes(data[1:]))
+        return got
+
+    def _send(self, frame: bytes) -> None:
+        if self.pad:
+            frame = frame.ljust(CAN_FRAME, b"\x00")
+        self._bus.send(self.cmd_id, frame, extended=self.extended)
 
     @property
     def _big_endian(self) -> bool:
@@ -435,7 +542,17 @@ class NativeCanEngine(XcpEngine):
         # Bits 1 and 2: the address granularity, as BYTE, WORD or DWORD.
         granularity = GRANULARITIES.get((r[1] >> 1) & 0x03, 1)
         max_dto = struct.unpack(">H" if big_endian else "<H", r[3:5])[0]
-        self.info = ConnectInfo(r[0], 0, big_endian, r[2], max_dto, granularity)
+        self.info = ConnectInfo(
+            r[0],
+            0,
+            big_endian,
+            r[2],
+            max_dto,
+            granularity,
+            slave_block=bool(r[1] & COMM_SLAVE_BLOCK),
+        )
+        if r[1] & COMM_OPTIONAL:
+            self._comm_mode_info()
         # What is still locked. GET_STATUS is one every slave must answer, but
         # a slave that does not is still worth talking to.
         try:
@@ -445,6 +562,18 @@ class NativeCanEngine(XcpEngine):
         if len(status) > 1:
             self.info = replace(self.info, protection=status[1])
         return self.info
+
+    def _comm_mode_info(self) -> None:
+        """GET_COMM_MODE_INFO: whether the slave takes a DOWNLOAD in blocks, how
+        many packets a block may be and how far apart. A slave that says it
+        answers and then does not is talked to a packet at a time."""
+        try:
+            # reserved, COMM_MODE_OPTIONAL, reserved, MAX_BS, MIN_ST, QUEUE_SIZE, version
+            r = self.command(CMD_GET_COMM_MODE_INFO, repeat=False)
+        except (XcpError, TimeoutError):
+            return
+        if len(r) > 4 and r[1] & COMM_MASTER_BLOCK and r[3]:
+            self.info = replace(self.info, master_block=True, max_bs=r[3], min_st=r[4])
 
     def disconnect(self) -> None:
         try:
@@ -505,18 +634,29 @@ class NativeCanEngine(XcpEngine):
         return self._upload(size, address, extension)
 
     def _upload(self, size: int, address: int | None = None, extension: int = 0) -> bytes:
-        """UPLOAD from where the MTA is, a frame at a time. With ``address``, each
-        piece is sent again from where it should start if its answer is lost;
-        without it, where the slave put the MTA itself, it is sent once."""
+        """UPLOAD from where the MTA is: a frame at a time, or, from a slave in
+        block mode, up to 255 elements an UPLOAD, answered in as many packets
+        as they take. With ``address``, each UPLOAD is sent again from where
+        it should start if its answer is lost; without it, where the slave
+        put the MTA itself, it is sent once."""
         g = self._granularity
         elements = -(-size // g)
-        most = (self._max_cto - g) // g
+        most = (self._max_cto - g) // g  # the elements one packet holds
+        block = bool(self.info and self.info.slave_block)
         out = bytearray()
         while len(out) < elements * g:
-            want = min(most, elements - len(out) // g)
+            want = min(MOST_ELEMENTS if block else most, elements - len(out) // g)
             at = (address + len(out), extension) if address is not None else None
-            answer = self.command(CMD_UPLOAD, bytes([want]), mta=at, repeat=at is not None)
-            out += answer[g - 1 : g - 1 + want * g]
+            packets = self.block(
+                CMD_UPLOAD, bytes([want]), answers=-(-want // most), mta=at, repeat=at is not None
+            )
+            # Each packet's elements start on an element's boundary, as a
+            # single answer's do; the last packet holds what is left.
+            left = want * g
+            for packet in packets:
+                piece = packet[g - 1 : g - 1 + min(left, most * g)]
+                out += piece
+                left -= len(piece)
         return bytes(out[:size])
 
     def _whole(self, data: bytes) -> int:
@@ -530,25 +670,52 @@ class NativeCanEngine(XcpEngine):
         return len(data) // g
 
     def _send_elements(
-        self, pid: int, data: bytes, max_cto: int, address: int, extension: int
+        self,
+        pid: int,
+        data: bytes,
+        max_cto: int,
+        address: int,
+        extension: int,
+        blocks: tuple[bool, int, int] = (False, 0, 0),
     ) -> None:
         """DOWNLOAD or PROGRAM: the count in elements, the data on an element's
-        boundary -- after two bytes of padding when elements are four bytes."""
+        boundary -- after two bytes of padding when elements are four bytes.
+
+        In master block mode -- ``blocks`` is whether, the most packets in a
+        block, and the least time between them in hundreds of microseconds
+        -- one command carries the count of a whole block, up to 255 elements,
+        and the rest of it follows as DOWNLOAD_NEXT (PROGRAM_NEXT), each
+        saying how many elements are still to come. Only the last is answered.
+        """
         self._whole(data)
         g = self._granularity
         align = -2 % g
-        most = (max_cto - 2 - align) // g * g
-        for at in range(0, len(data), most):
-            chunk = data[at : at + most]
-            self.command(
+        most = (max_cto - 2 - align) // g * g  # the bytes one packet holds
+        block, max_bs, min_st = blocks
+        size = most
+        if block:
+            size = min(MOST_ELEMENTS * g // most * most, max(1, max_bs) * most)
+        for at in range(0, len(data), size):
+            chunk = data[at : at + size]
+            packets = []
+            for start in range(0, len(chunk), most):
+                left = (len(chunk) - start) // g
+                first = start == 0
+                head = b"" if first else bytes([_NEXT[pid]])
+                packets.append(head + bytes([left]) + bytes(align) + chunk[start : start + most])
+            self.block(
                 pid,
-                bytes([len(chunk) // g]) + bytes(align) + chunk,
+                packets[0],
+                then=packets[1:],
+                gap=min_st / 10_000,
                 mta=(address + at, extension),
             )
 
     def write(self, address: int, data: bytes, extension: int = 0) -> None:
         self._set_mta(address, extension)
-        self._send_elements(CMD_DOWNLOAD, data, self._max_cto, address, extension)
+        info = self.info
+        blocks = (info.master_block, info.max_bs, info.min_st) if info else (False, 0, 0)
+        self._send_elements(CMD_DOWNLOAD, data, self._max_cto, address, extension, blocks)
 
     def _mta_payload(self, address: int, extension: int = 0) -> bytes:
         return bytes([0x00, 0x00, extension & 0xFF]) + self._pack_address(address)
@@ -573,6 +740,8 @@ class NativeCanEngine(XcpEngine):
         # reserved, COMM_MODE_PGM, MAX_CTO_PGM, MAX_BS_PGM, MIN_ST_PGM, QUEUE_SIZE_PGM
         r = self.command(CMD_PROGRAM_START)
         self._max_cto_pgm = r[2] if len(r) > 2 and r[2] >= 8 else self._max_cto
+        block = len(r) > 4 and bool(r[1] & COMM_MASTER_BLOCK) and r[3] > 0
+        self._pgm_block = (block, r[3], r[4]) if block else (False, 0, 0)
 
     def program_clear(self, address: int, size: int, extension: int = 0) -> None:
         self._set_mta(address, extension)
@@ -582,7 +751,9 @@ class NativeCanEngine(XcpEngine):
 
     def program(self, address: int, data: bytes, extension: int = 0) -> None:
         self._set_mta(address, extension)
-        self._send_elements(CMD_PROGRAM, data, self._max_cto_pgm, address, extension)
+        self._send_elements(
+            CMD_PROGRAM, data, self._max_cto_pgm, address, extension, self._pgm_block
+        )
 
     def program_end(self) -> None:
         # A PROGRAM of nothing is how XCP says a memory segment is complete.
@@ -594,6 +765,76 @@ class NativeCanEngine(XcpEngine):
         except TimeoutError:
             pass  # a slave that resets at once has nobody left to answer
         self.info = None
+
+    # --- calibration pages ------------------------------------------------------------
+    def pages(self) -> list[CalPage]:
+        """Asked of the slave: how many segments, how many pages each, where
+        each segment is and whether the master may write a page. What the
+        slave will not say is taken from the A2L's pages; a slave that says
+        nothing at all has the A2L's pages, if it lists some."""
+        try:
+            # MAX_SEGMENT, PAG_PROPERTIES
+            segments = self.command(CMD_GET_PAG_PROCESSOR_INFO)[0]
+        except XcpError as exc:
+            if exc.code != ERR_CMD_UNKNOWN:
+                raise
+            if self.known_pages:
+                return list(self.known_pages)
+            raise UnsupportedError("the slave has no calibration pages to switch") from exc
+        listed = {(p.segment, p.number): p for p in self.known_pages}
+        found = []
+        for segment in range(segments):
+            # Mode 1: MAX_PAGES, ADDRESS_EXTENSION, MAX_MAPPING, compression, encryption
+            standard = self.command(CMD_GET_SEGMENT_INFO, bytes([1, segment, 0, 0]))
+            count, extension = standard[0], standard[1]
+            address, size = self._segment_where(segment)
+            for number in range(count):
+                known = listed.get((segment, number), CalPage(segment, number))
+                writable = known.writable
+                try:
+                    # PAGE_PROPERTIES, INIT_SEGMENT
+                    properties = self.command(CMD_GET_PAGE_INFO, bytes([0, segment, number]))[0]
+                    writable = bool(properties & PAGE_XCP_WRITES)
+                except XcpError:
+                    pass  # optional: the A2L's word stands
+                found.append(
+                    replace(
+                        known,
+                        address=address if address is not None else known.address,
+                        size=size or known.size,
+                        extension=extension,
+                        writable=writable,
+                    )
+                )
+        return found
+
+    def _segment_where(self, segment: int) -> tuple[int | None, int]:
+        """GET_SEGMENT_INFO mode 0: the segment's address, then its length in
+        elements. None and 0 from a slave that will not say."""
+        order = ">I" if self._big_endian else "<I"
+        try:
+            # reserved, reserved, reserved, BASIC_INFO as a DWORD
+            at = self.command(CMD_GET_SEGMENT_INFO, bytes([0, segment, 0, 0]))
+            length = self.command(CMD_GET_SEGMENT_INFO, bytes([0, segment, 1, 0]))
+        except XcpError:
+            return None, 0
+        size = struct.unpack(order, length[3:7])[0] * self._granularity
+        return struct.unpack(order, at[3:7])[0], size
+
+    def get_page(self, segment: int) -> tuple[int | None, int | None]:
+        # reserved, reserved, PAGE_NUMBER
+        ecu = self.command(CMD_GET_CAL_PAGE, bytes([PAGE_ECU, segment]))[2]
+        xcp = self.command(CMD_GET_CAL_PAGE, bytes([PAGE_XCP, segment]))[2]
+        return ecu, xcp
+
+    def set_page(
+        self, segment: int, page: int, ecu: bool = True, xcp: bool = True, every: bool = False
+    ) -> None:
+        mode = (PAGE_ECU if ecu else 0) | (PAGE_XCP if xcp else 0) | (PAGE_ALL if every else 0)
+        self.command(CMD_SET_CAL_PAGE, bytes([mode, segment, page]))
+
+    def copy_page(self, segment: int, source: int, target: int) -> None:
+        self.command(CMD_COPY_CAL_PAGE, bytes([segment, source, segment, target]))
 
     def checksum(self, address: int, size: int, extension: int = 0) -> tuple[int | None, int, int]:
         self._set_mta(address, extension)

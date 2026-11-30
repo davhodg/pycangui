@@ -40,6 +40,11 @@ CMD_DISCONNECT = 0x07
 CMD_BUILD_CHKSUM = 0x0E
 CMD_CLEAR_MEMORY = 0x10
 CMD_PROGRAM = 0x18
+CMD_DNLOAD_6 = 0x23
+CMD_PROGRAM_6 = 0x22
+CMD_GET_ACTIVE_CAL_PAGE = 0x09
+CMD_SELECT_CAL_PAGE = 0x11
+CMD_MOVE = 0x19
 
 #: Every answer starts with this: a command return message.
 PID_RETURN = 0xFF
@@ -54,6 +59,12 @@ COUNTER_WRAP = 0x100
 #: command, counter, and then five for a short upload's size and address, or
 #: for a download's size and data.
 MOST_PER_FRAME = 5
+#: What DNLOAD_6 and PROGRAM_6 carry: six bytes, and no size, since that is
+#: what the size byte was spent on. Both are optional in the standard.
+SIX = 6
+#: What a slave says to a command it does not have. Some say syntax, or
+#: that the function is not available, rather than unknown command.
+NOT_THERE = (0x30, 0x31, 0x36)
 
 #: The version pycangui asks for, and the one it is written against.
 VERSION = (2, 1)

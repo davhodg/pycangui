@@ -38,6 +38,7 @@ from pycangui.ui.column_widths import ColumnWidths
 from pycangui.ui.confirm import Confirmations
 from pycangui.ui.file_watch import FileWatch
 from pycangui.ui.persist import remember
+from pycangui.ui.xcp_pages import PagesTab
 from pycangui.ui.xcp_table import TableWindow
 from pycangui.ui.xcp_transfer import TransferTab
 from pycangui.xcp import RESOURCE_CAL
@@ -388,6 +389,15 @@ class XcpView(QWidget):
         bar.addWidget(self.from_a2l)
         bar.addWidget(self.connect_btn)
         bar.addWidget(self.unlock_btn)
+        # Which calibration page is in use, once it is known: shown only for a
+        # slave that has pages, since for most it would say nothing.
+        self.page_label = QLabel()
+        self.page_label.setToolTip(
+            "The calibration page in use. The Pages tab lists them, and\n"
+            "switches the ECU and pycangui between them."
+        )
+        self.page_label.hide()
+        bar.addWidget(self.page_label)
         bar.addStretch()
 
         # --- parameter tree -----------------------------------------------------
@@ -499,6 +509,8 @@ class XcpView(QWidget):
         self.tabs = QTabWidget()
         self.tabs.addTab(parameters, "Parameters")
         self.tabs.addTab(self.transfer, "Transfer")
+        self.pages = PagesTab(manager, confirm or Confirmations())
+        self.tabs.addTab(self.pages, "Pages")
         remember(ctx, "xcp.tab", self.tabs)
 
         layout = QVBoxLayout(self)
@@ -523,6 +535,7 @@ class XcpView(QWidget):
         manager.a2l_loaded.connect(lambda _n: self._watch_a2l())
         manager.transferring.connect(self._transfer_running)
         manager.text.connect(self._on_text)
+        manager.paged.connect(self._on_paged)
         manager.connected.connect(lambda _on: self._ids_changed())
         self.engine_box.currentTextChanged.connect(lambda _n: self._engine_changed())
         ctx.pause.stop_all_requested.connect(self.stop_polling)
@@ -637,6 +650,12 @@ class XcpView(QWidget):
         self.connect_btn.setText("Disconnect" if on else "Connect")
         icons.beside(self.connect_btn, icons.DISCONNECT if on else icons.CONNECT)
         self.connect_btn.blockSignals(False)
+
+    @Slot(object, object)
+    def _on_paged(self, pages, active) -> None:
+        self.page_label.setVisible(bool(active))
+        if active:
+            self.page_label.setText(f"Page: {self.manager.pages_on()}")
 
     def _load_a2l(self) -> None:
         path = folders.open_file(

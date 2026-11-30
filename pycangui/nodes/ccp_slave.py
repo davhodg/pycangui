@@ -21,6 +21,14 @@ It has the same flash from 0x4000 up: CLEAR_MEMORY erases it to FF, and
 PROGRAM can only turn ones into zeros. CCP leaves the checksum algorithm to
 the ECU; this one's BUILD_CHKSUM is a 16-bit sum of the bytes, XCP's ADD_12.
 
+Its constants have two calibration pages, as resources/demo.a2l's
+DEFINED_PAGES says: the working page where they are, from 0x2000, and a
+read-only reference copy of it from 0x3000. CCP knows a page by where it
+starts: SELECT_CAL_PAGE makes the page at the MTA the one the ECU works
+from, GET_ACTIVE_CAL_PAGE says which that is, and MOVE copies from MTA 0 to
+MTA 1 -- the reference over the working page, to start again. DNLOAD_6 and
+PROGRAM_6 write six bytes a frame rather than five.
+
 To make it yours: change the identifiers and the station address, point
 pycangui at your A2L, and lay the memory out where that A2L says.
 """
@@ -31,7 +39,10 @@ import math
 import struct
 
 NAME = "CCP slave"
-DESCRIPTION = "A calibratable memory with flash, over CCP: upload, unlock, download, program."
+DESCRIPTION = (
+    "A calibratable memory with flash and two calibration pages, over CCP: "
+    "upload, unlock, download, program."
+)
 RATE_HZ = 20
 
 #: CCP fixes no identifiers either, so these are pycangui's own, and chosen
@@ -54,6 +65,11 @@ CLEAR_MEMORY = 0x10
 GET_SEED = 0x12
 UNLOCK = 0x13
 PROGRAM = 0x18
+GET_ACTIVE_CAL_PAGE = 0x09
+SELECT_CAL_PAGE = 0x11
+MOVE = 0x19
+PROGRAM_6 = 0x22
+DNLOAD_6 = 0x23
 
 #: Resources, as CCP numbers them: calibration and programming.
 RESOURCE_CAL = 0x01
@@ -63,6 +79,7 @@ RESOURCE_PGM = 0x40
 #: counter the command carried.
 RETURN = 0xFF
 ACKNOWLEDGE = 0x00
+ERR_UNKNOWN = 0x30
 ERR_SYNTAX = 0x31
 ERR_OUT_OF_RANGE = 0x32
 ERR_ACCESS_DENIED = 0x33
@@ -77,6 +94,11 @@ BATTERY_MV = 0x1002
 COOLANT_C = 0x1004
 SPEED_LIMIT = 0x2000  # characteristics: the master writes these
 IDLE_TARGET = 0x2002
+#: The calibration pages: where each starts, and how long both are. The
+#: reference page is read-only.
+WORKING_PAGE = 0x2000
+REFERENCE_PAGE = 0x3000
+PAGE_BYTES = 0x1000
 
 #: The seed handed out, and the key is every byte inverted -- the same
 #: arrangement as the XCP slave, so one hook answers for both.
@@ -131,7 +153,13 @@ def start(node, *, ctx):
     struct.pack_into(f"{ORDER}h", memory, COOLANT_C, 90)
     struct.pack_into(f"{ORDER}H", memory, SPEED_LIMIT, 6500)
     struct.pack_into(f"{ORDER}H", memory, IDLE_TARGET, 850)
+    # The reference page: the constants as they shipped.
+    memory[REFERENCE_PAGE : REFERENCE_PAGE + PAGE_BYTES] = memory[
+        WORKING_PAGE : WORKING_PAGE + PAGE_BYTES
+    ]
     node.state.memory = memory
+    node.state.active = WORKING_PAGE  # the page the ECU works from
+    node.state.mta1 = 0  # where MOVE copies to
     node.state.connected = False
     node.state.unlocked = 0  # the resources unlocked, as bits
     node.state.asked = 0  # the resource the last seed was for
@@ -196,9 +224,13 @@ def _handle(node, data: bytes) -> bytes | None:
         return _answer(ACKNOWLEDGE, counter, bytes([node.state.unlocked]))
 
     if command == SET_MTA:
-        if len(body) < 6:
+        if len(body) < 6 or body[0] > 1:
             return _answer(ERR_SYNTAX, counter)
-        node.state.mta = struct.unpack(">I", body[2:6])[0]
+        # MTA 0 for everything, MTA 1 for where MOVE copies to.
+        if body[0]:
+            node.state.mta1 = struct.unpack(">I", body[2:6])[0]
+        else:
+            node.state.mta = struct.unpack(">I", body[2:6])[0]
         return _answer(ACKNOWLEDGE, counter)
 
     if command == SHORT_UP:
@@ -213,15 +245,40 @@ def _handle(node, data: bytes) -> bytes | None:
         node.state.mta += size
         return _answer(ACKNOWLEDGE, counter, chunk)
 
-    if command == DNLOAD:
+    if command in (DNLOAD, DNLOAD_6):
         if not node.state.unlocked & RESOURCE_CAL:
             # The reason the seed exists: writing constants into a running
             # controller is not the same as reading one.
             return _answer(ERR_ACCESS_LOCKED, counter)
-        size = body[0]
-        node.state.memory[node.state.mta : node.state.mta + size] = body[1 : 1 + size]
-        node.state.mta += size
+        # DNLOAD says how many bytes; DNLOAD_6 is always six, and has room
+        # for them because it does not say.
+        data = body[1 : 1 + body[0]] if command == DNLOAD else body[:6]
+        if _read_only(node.state.mta, len(data)):
+            return _answer(ERR_ACCESS_DENIED, counter)
+        node.state.memory[node.state.mta : node.state.mta + len(data)] = data
+        node.state.mta += len(data)
         return _answer(ACKNOWLEDGE, counter, struct.pack(">I", node.state.mta)[:4])
+
+    if command == GET_ACTIVE_CAL_PAGE:
+        # The address extension and the address the active page starts at.
+        return _answer(ACKNOWLEDGE, counter, bytes([0]) + struct.pack(">I", node.state.active))
+
+    if command == SELECT_CAL_PAGE:
+        if node.state.mta not in (WORKING_PAGE, REFERENCE_PAGE):
+            return _answer(ERR_OUT_OF_RANGE, counter)
+        node.state.active = node.state.mta
+        return _answer(ACKNOWLEDGE, counter)
+
+    if command == MOVE:
+        if not node.state.unlocked & RESOURCE_CAL:
+            return _answer(ERR_ACCESS_LOCKED, counter)
+        size, start, end = struct.unpack(">I", body[:4])[0], node.state.mta, node.state.mta1
+        if max(start, end) + size > len(node.state.memory):
+            return _answer(ERR_OUT_OF_RANGE, counter)
+        if _read_only(end, size):
+            return _answer(ERR_ACCESS_DENIED, counter)
+        node.state.memory[end : end + size] = node.state.memory[start : start + size]
+        return _answer(ACKNOWLEDGE, counter)
 
     if command == BUILD_CHKSUM:
         size, start = struct.unpack(">I", body[:4])[0], node.state.mta
@@ -230,10 +287,15 @@ def _handle(node, data: bytes) -> bytes | None:
         total = sum(node.state.memory[start : start + size]) & 0xFFFF
         return _answer(ACKNOWLEDGE, counter, bytes([2]) + struct.pack(">H", total))
 
-    if command in (CLEAR_MEMORY, PROGRAM):
+    if command in (CLEAR_MEMORY, PROGRAM, PROGRAM_6):
         return _flash(node, command, counter, body)
 
-    return _answer(ERR_SYNTAX, counter)
+    return _answer(ERR_UNKNOWN, counter)
+
+
+def _read_only(at: int, size: int) -> bool:
+    """Whether any of these bytes are the reference page's."""
+    return at < REFERENCE_PAGE + PAGE_BYTES and at + size > REFERENCE_PAGE
 
 
 def _flash(node, command: int, counter: int, body: bytes) -> bytes:
@@ -247,11 +309,11 @@ def _flash(node, command: int, counter: int, body: bytes) -> bytes:
             return _answer(ERR_OUT_OF_RANGE, counter)
         node.state.memory[start : start + size] = b"\xff" * size
         return _answer(ACKNOWLEDGE, counter)
-    size = body[0]
-    if start < FLASH_START or start + size > FLASH_END:
+    data = body[1 : 1 + body[0]] if command == PROGRAM else body[:6]
+    if start < FLASH_START or start + len(data) > FLASH_END:
         return _answer(ERR_OUT_OF_RANGE, counter)
     # Flash only turns ones into zeros: what was not erased stays mixed.
-    for at, byte in enumerate(body[1 : 1 + size]):
+    for at, byte in enumerate(data):
         node.state.memory[start + at] &= byte
-    node.state.mta += size
+    node.state.mta += len(data)
     return _answer(ACKNOWLEDGE, counter, struct.pack(">I", node.state.mta)[:4])

@@ -38,6 +38,17 @@ A slave that addresses its memory in two- or four-byte elements says so on
 connecting, and reads, writes, programming and checksums are counted in its
 elements; a write that is not a whole number of them is refused.
 
+**Block transfer.** A slave that offers XCP's block modes says so on
+connecting (*block upload*, *block download*), and large transfers use them:
+reading a map or uploading memory asks for up to 255 elements an UPLOAD and
+takes the answer in as many packets as it needs, and writing or programming
+sends a block of packets with only the last answered -- as many as the slave
+says it takes, as far apart as it asks. A slave without them, and every CCP
+slave, since CCP has none, is talked to a packet at a time. A block that goes
+wrong is sent again whole, from where it started. CCP writes and programs six
+bytes a frame with DNLOAD_6 and PROGRAM_6 where the slave has them, and five
+with DNLOAD and PROGRAM where it does not.
+
 Connecting over XCP also asks the slave, with GET_ID, which A2L it goes
 with, and says so. A name that is not the A2L loaded is said but not warned
 about, since files are renamed far more often than they are wrong; the EPK,
@@ -110,7 +121,8 @@ answers XCP on 0x7A0/0x7A1 and CCP on 0x7B0/0x7B1 at station 1, and both match
 `resources/demo.a2l`.
 
 The parameters are on the **Parameters** tab. Flashing, reading memory out
-and checksums are on the **Transfer** tab, described below.
+and checksums are on the **Transfer** tab, and calibration pages on the
+**Pages** tab, both described below.
 
 ## Transfer: flashing, uploading and checksums
 
@@ -186,6 +198,33 @@ while a transfer runs. The demo device's XCP and CCP slaves have flash from
 0x4000: erased to FF, and programming can only turn ones into zeros, as real
 flash does. Their checksums are CRC_32 over XCP and ADD_12 over CCP, as the
 demo A2L says, in blocks of up to 0x100 bytes.
+
+## Pages: calibration pages
+
+A slave with calibration pages keeps more than one copy of its constants: a
+working page, which calibration writes, and a reference page, usually how
+they shipped. The **Pages** tab lists them, and ticks the page the ECU works
+from and the page pycangui reads and writes. Connecting reads them where the
+A2L lists pages, and the connection bar then says which is in use; **Read**
+asks again.
+
+- **Use page** switches the selected page's segment to it, for the ECU and
+  pycangui both. Its arrow switches only the ECU, or only pycangui -- so a
+  value can be prepared on one page while the ECU runs on the other, then
+  switched to at once -- or every segment to that page number. Values
+  already shown were read from the page before: read them again.
+- **Copy over** copies the selected page over another of its segment, the
+  reference over the working page to start again from it. It asks first,
+  since what was on that page is lost. A read-only page is not offered.
+
+Over XCP the slave says which segments and pages it has
+(GET_PAG_PROCESSOR_INFO, GET_SEGMENT_INFO, GET_PAGE_INFO), and switching and
+copying are SET_CAL_PAGE and COPY_CAL_PAGE. A slave that will not say has the
+pages the A2L's `SEGMENT` and `PAGE` blocks list. CCP has one active page,
+which the ECU and pycangui both use, and knows a page only by where it
+starts, so the pages are those of the A2L's `DEFINED_PAGES`: switching is
+SELECT_CAL_PAGE, and copying MOVE. The demo device's slaves have a working
+and a read-only reference page for their constants, as the demo A2L says.
 
 ## What is read from an A2L
 

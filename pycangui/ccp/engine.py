@@ -25,22 +25,29 @@ from pycangui.ccp import (
     CMD_CONNECT,
     CMD_DISCONNECT,
     CMD_DNLOAD,
+    CMD_DNLOAD_6,
+    CMD_GET_ACTIVE_CAL_PAGE,
     CMD_GET_SEED,
+    CMD_MOVE,
     CMD_PROGRAM,
+    CMD_PROGRAM_6,
+    CMD_SELECT_CAL_PAGE,
     CMD_SET_MTA,
     CMD_SHORT_UP,
     CMD_UNLOCK,
     CMD_UPLOAD,
     COUNTER_WRAP,
     MOST_PER_FRAME,
+    NOT_THERE,
     PID_RETURN,
     RESOURCE_PGM,
     RETURN_CODES,
+    SIX,
 )
 from pycangui.core.bus import BusManager, Frame
 from pycangui.core.components import register_component
-from pycangui.xcp import ConnectInfo
-from pycangui.xcp.engine import LONG_TIMEOUT, NO_ID, AnswerTap, XcpEngine
+from pycangui.xcp import CalPage, ConnectInfo
+from pycangui.xcp.engine import LONG_TIMEOUT, NO_ID, AnswerTap, UnsupportedError, XcpEngine
 
 
 class CcpError(Exception):
@@ -62,6 +69,8 @@ class CanCcpEngine(XcpEngine):
     #: The pane shows a station address box for an engine that has this.
     needs_station = True
     pgm_resource = RESOURCE_PGM
+    #: One active page, which the ECU uses and the master reads and writes.
+    pages_apart = False
 
     def __init__(self, bus: BusManager, ctx=None) -> None:
         self._bus = bus
@@ -76,6 +85,9 @@ class CanCcpEngine(XcpEngine):
         #: somebody an afternoon.
         self._counter = 0
         self.info: ConnectInfo | None = None
+        #: Whether the slave has DNLOAD_6 and PROGRAM_6, by command: None
+        #: until one is tried, False once refused, for the rest of the connection.
+        self._six: dict[int, bool | None] = {}
         self._answers = AnswerTap(bus, self)
 
     # --- plumbing -----------------------------------------------------------
@@ -123,6 +135,7 @@ class CanCcpEngine(XcpEngine):
         # read them out of: big-endian is the protocol's own order, and what
         # is protected is discovered by being refused.
         self.info = ConnectInfo(resources=0, big_endian=True, max_cto=8, max_dto=8)
+        self._six = {}  # another slave, perhaps: tried afresh
         return self.info
 
     def disconnect(self) -> None:
@@ -155,9 +168,29 @@ class CanCcpEngine(XcpEngine):
 
     def write(self, address: int, data: bytes, extension: int = 0) -> None:
         self._set_mta(address, extension)
-        for start in range(0, len(data), MOST_PER_FRAME):
-            chunk = data[start : start + MOST_PER_FRAME]
-            self.command(CMD_DNLOAD, bytes([len(chunk)]) + chunk)
+        self._send(CMD_DNLOAD, CMD_DNLOAD_6, data)
+
+    def _send(self, five: int, six: int, data: bytes) -> None:
+        """DNLOAD (PROGRAM) from where the MTA is: six bytes a frame with
+        DNLOAD_6 (PROGRAM_6) while at least six are left and the slave has
+        it, five with a size byte otherwise. A slave that refuses the six is
+        asked for the same bytes in fives, and not asked for six again."""
+        at = 0
+        while at < len(data):
+            if len(data) - at >= SIX and self._six.get(six) is not False:
+                try:
+                    self.command(six, data[at : at + SIX])
+                except CcpError as exc:
+                    if exc.code not in NOT_THERE or self._six.get(six):
+                        raise
+                    self._six[six] = False  # refused: the MTA has not moved
+                else:
+                    self._six[six] = True
+                    at += SIX
+                    continue
+            chunk = data[at : at + MOST_PER_FRAME]
+            self.command(five, bytes([len(chunk)]) + chunk)
+            at += len(chunk)
 
     # --- flashing -------------------------------------------------------------
     # CCP has no PROGRAM_START and no reset: a session is unlocked for PGM,
@@ -168,9 +201,7 @@ class CanCcpEngine(XcpEngine):
 
     def program(self, address: int, data: bytes, extension: int = 0) -> None:
         self._set_mta(address, extension)
-        for start in range(0, len(data), MOST_PER_FRAME):
-            chunk = data[start : start + MOST_PER_FRAME]
-            self.command(CMD_PROGRAM, bytes([len(chunk)]) + chunk)
+        self._send(CMD_PROGRAM, CMD_PROGRAM_6, data)
 
     def checksum(self, address: int, size: int, extension: int = 0) -> tuple[int | None, int, int]:
         self._set_mta(address, extension)
@@ -180,9 +211,53 @@ class CanCcpEngine(XcpEngine):
         width = max(1, min(answer[0], 4))
         return None, int.from_bytes(answer[1 : 1 + width], "big"), width
 
-    def _set_mta(self, address: int, extension: int = 0) -> None:
-        """Point the slave's transfer address at somewhere, MTA 0 as usual."""
-        self.command(CMD_SET_MTA, bytes([0, extension & 0xFF]) + struct.pack(">I", address))
+    # --- calibration pages ----------------------------------------------------------
+    # CCP knows a page by the address it starts at, and has no way to list
+    # them: the A2L's DEFINED_PAGES does that. The active page is the one the
+    # ECU works from, and the master writes whichever page's addresses it
+    # writes to.
+    def pages(self) -> list[CalPage]:
+        if not self.known_pages:
+            raise UnsupportedError(
+                "a CCP slave cannot list its calibration pages, and the A2L's "
+                "DEFINED_PAGES lists none"
+            )
+        return list(self.known_pages)
+
+    def _page(self, number: int) -> CalPage:
+        for page in self.known_pages:
+            if page.number == number and page.address is not None:
+                return page
+        raise UnsupportedError(f"the A2L's DEFINED_PAGES has no page {number}")
+
+    def get_page(self, segment: int = 0) -> tuple[int | None, int | None]:
+        # The address extension and address of the active page's start.
+        answer = self.command(CMD_GET_ACTIVE_CAL_PAGE)
+        extension, address = answer[0], struct.unpack(">I", answer[1:5])[0]
+        for page in self.known_pages:
+            if page.address == address and page.extension == extension:
+                return page.number, page.number
+        return None, None
+
+    def set_page(
+        self, segment: int, page: int, ecu: bool = True, xcp: bool = True, every: bool = False
+    ) -> None:
+        chosen = self._page(page)
+        self._set_mta(chosen.address, chosen.extension)
+        self.command(CMD_SELECT_CAL_PAGE)
+
+    def copy_page(self, segment: int, source: int, target: int) -> None:
+        # MOVE copies from MTA 0 to MTA 1.
+        start, end = self._page(source), self._page(target)
+        self._set_mta(start.address, start.extension)
+        self._set_mta(end.address, end.extension, mta=1)
+        size = min(start.size, end.size)
+        self.command(CMD_MOVE, struct.pack(">I", size), timeout=LONG_TIMEOUT)
+
+    def _set_mta(self, address: int, extension: int = 0, mta: int = 0) -> None:
+        """Point one of the slave's transfer addresses at somewhere: MTA 0, which
+        everything uses, or MTA 1, which MOVE copies to."""
+        self.command(CMD_SET_MTA, bytes([mta, extension & 0xFF]) + struct.pack(">I", address))
 
     def close(self) -> None:
         self._answers.close()

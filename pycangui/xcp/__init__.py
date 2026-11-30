@@ -3,11 +3,14 @@
 """XCP on CAN (ASAM MCD-1 XCP), implemented directly on the shared bus.
 
 Only the command/response layer needed for measurement, calibration and
-flashing is implemented: CONNECT / DISCONNECT, GET_STATUS, GET_ID, SYNCH, SET_MTA + UPLOAD /
-SHORT_UPLOAD, DOWNLOAD, GET_SEED / UNLOCK (key from a hook), BUILD_CHECKSUM,
-and the programming commands PROGRAM_START, PROGRAM_CLEAR, PROGRAM and
-PROGRAM_RESET. Measurements are polled with SHORT_UPLOAD into the signal hub;
-DAQ lists are a later addition.
+flashing is implemented: CONNECT / DISCONNECT, GET_STATUS, GET_COMM_MODE_INFO, GET_ID,
+SYNCH, SET_MTA + UPLOAD / SHORT_UPLOAD, DOWNLOAD and DOWNLOAD_NEXT, GET_SEED / UNLOCK (key
+from a hook), BUILD_CHECKSUM, and the programming commands PROGRAM_START, PROGRAM_CLEAR,
+PROGRAM, PROGRAM_NEXT and PROGRAM_RESET -- in block mode where the slave offers it --
+and calibration pages: GET_PAG_PROCESSOR_INFO, GET_SEGMENT_INFO, GET_PAGE_INFO,
+GET_CAL_PAGE, SET_CAL_PAGE and COPY_CAL_PAGE.
+Measurements are polled with SHORT_UPLOAD into the signal hub; DAQ lists are a later
+addition.
 """
 
 from __future__ import annotations
@@ -20,6 +23,7 @@ CMD_CONNECT = 0xFF
 CMD_DISCONNECT = 0xFE
 CMD_GET_STATUS = 0xFD
 CMD_SYNCH = 0xFC
+CMD_GET_COMM_MODE_INFO = 0xFB
 CMD_GET_ID = 0xFA
 CMD_GET_SEED = 0xF8
 CMD_UNLOCK = 0xF7
@@ -28,10 +32,35 @@ CMD_UPLOAD = 0xF5
 CMD_SHORT_UPLOAD = 0xF4
 CMD_BUILD_CHECKSUM = 0xF3
 CMD_DOWNLOAD = 0xF0
+CMD_DOWNLOAD_NEXT = 0xEF
+CMD_SET_CAL_PAGE = 0xEB
+CMD_GET_CAL_PAGE = 0xEA
+CMD_GET_PAG_PROCESSOR_INFO = 0xE9
+CMD_GET_SEGMENT_INFO = 0xE8
+CMD_GET_PAGE_INFO = 0xE7
+CMD_COPY_CAL_PAGE = 0xE4
 CMD_PROGRAM_START = 0xD2
 CMD_PROGRAM_CLEAR = 0xD1
 CMD_PROGRAM = 0xD0
 CMD_PROGRAM_RESET = 0xCF
+CMD_PROGRAM_NEXT = 0xCA
+
+#: CONNECT's COMM_MODE_BASIC: the slave sends an UPLOAD's answer in several
+#: packets, and it answers GET_COMM_MODE_INFO.
+COMM_SLAVE_BLOCK = 0x40
+COMM_OPTIONAL = 0x80
+#: GET_COMM_MODE_INFO's COMM_MODE_OPTIONAL, and PROGRAM_START's COMM_MODE_PGM:
+#: the slave takes a DOWNLOAD (or PROGRAM) in several packets, answering the last.
+COMM_MASTER_BLOCK = 0x01
+
+#: SET_CAL_PAGE's and GET_CAL_PAGE's mode: the page the ECU works from, the
+#: page the master reads and writes, and (setting only) every segment at once.
+PAGE_ECU = 0x01
+PAGE_XCP = 0x02
+PAGE_ALL = 0x80
+#: GET_PAGE_INFO's PAGE_PROPERTIES: the master may write the page, with or
+#: without the ECU also using it.
+PAGE_XCP_WRITES = 0x30
 
 PID_RES = 0xFF  # positive response
 PID_ERR = 0xFE
@@ -42,6 +71,7 @@ EV_CMD_PENDING = 0x05
 #: The answer to SYNCH: an error by its packet, and the one that means it worked.
 ERR_CMD_SYNCH = 0x00
 ERR_CMD_BUSY = 0x10
+ERR_CMD_UNKNOWN = 0x20
 
 ERROR_CODES = {
     0x00: "ERR_CMD_SYNCH",
@@ -80,6 +110,24 @@ class ConnectInfo:
     #: Bytes in one addressed element: 1, 2 or 4. Sizes in UPLOAD, DOWNLOAD,
     #: PROGRAM and BUILD_CHECKSUM count elements, not bytes.
     granularity: int = 1
+    #: Block transfer. The slave answers one UPLOAD with several packets
+    #: (slave block mode); it takes one DOWNLOAD as several packets, the rest
+    #: DOWNLOAD_NEXT, at most ``max_bs`` of them, ``min_st`` hundreds of
+    #: microseconds apart (master block mode).
+    slave_block: bool = False
+    master_block: bool = False
+    max_bs: int = 0
+    min_st: int = 0
+
+    @property
+    def blocks(self) -> str:
+        """Which block modes the slave offers, in words, or ''."""
+        modes = [
+            name
+            for on, name in ((self.slave_block, "upload"), (self.master_block, "download"))
+            if on
+        ]
+        return f"block {' and '.join(modes)}" if modes else ""
 
     def resource_names(self, bits: int) -> str:
         names = []
@@ -92,6 +140,34 @@ class ConnectInfo:
             if bits & bit:
                 names.append(name)
         return "+".join(names) or "none"
+
+
+@dataclass(frozen=True)
+class CalPage:
+    """One calibration page: a copy of a segment's constants, of which the
+    ECU works from one and the master reads and writes one.
+
+    XCP numbers pages within numbered segments and the slave can say which
+    there are; CCP has neither, and knows a page by where it starts, which
+    only the A2L's DEFINED_PAGES says.
+    """
+
+    segment: int
+    number: int
+    #: The page's own name: CCP's DEFINED_PAGES gives one, XCP none.
+    name: str = ""
+    #: The MEMORY_SEGMENT it is a page of, where the A2L says.
+    segment_name: str = ""
+    address: int | None = None
+    size: int = 0
+    extension: int = 0
+    #: Whether the master may write it: a reference page in flash may not be.
+    writable: bool = True
+
+    @property
+    def shown(self) -> str:
+        """How the page is named on screen and in the log."""
+        return self.name or f"page {self.number}"
 
 
 # A2L-style data types -> (struct format char, size)
