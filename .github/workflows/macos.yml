@@ -2,6 +2,7 @@ name: macOS
 
 # Called by ci.yml for every release tag and every run by hand, where
 # publishing waits for it: a release that fails on a Mac is not published.
+# Pull requests run it too, so a change is tried on a Mac before it is merged.
 # Ordinary pushes do not run it, so they do not wait for two Macs. On its own,
 # on demand: Actions tab > macOS > Run workflow, or
 #

@@ -2,8 +2,8 @@ name: CI
 
 on:
   # Every branch: work is tested where it is done, before it reaches master.
-  # Only the tests run for a branch; macOS, the installer and publishing are
-  # for tags and runs by hand.
+  # Only the tests run for a branch; macOS is for pull requests too, and the
+  # installer and publishing for tags and runs by hand.
   push:
     branches: ["**"]
     tags: ["v*"]
@@ -25,8 +25,8 @@ jobs:
   # actually bite. The oldest supported Python runs on Linux: bugs that appear
   # only on the floor are real -- 3.12 and 3.13 evaluate annotations eagerly,
   # which broke the hook stubs while 3.14 hid it -- but they are rarely
-  # platform specific. macOS runs from macos.yml, for releases and runs by hand
-  # (the macos job below).
+  # platform specific. macOS runs from macos.yml, for pull requests, releases
+  # and runs by hand (the macos job below).
   test:
     name: Test on ${{ matrix.os }}, Python ${{ matrix.python }}
     runs-on: ${{ matrix.os }}
@@ -93,11 +93,15 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: python -m pycangui --selftest
 
-  # macOS, from its own workflow, only where something may be published:
-  # a release tag, or a run by hand, which is the check before tagging.
+  # macOS, from its own workflow: where something may be published -- a
+  # release tag, or a run by hand, which is the check before tagging -- and
+  # for a pull request, whose author most likely cannot try a Mac before
+  # it is merged.
   macos:
     name: macOS
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    if: >-
+      startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+      || github.event_name == 'pull_request'
     uses: ./.github/workflows/macos.yml
 
   # The installer is only built for a release: nothing about the packaging
