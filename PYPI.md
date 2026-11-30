@@ -66,7 +66,7 @@ pip install "pycangui[all]"
 - **XCP and CCP on CAN**: connect, seed and key, reading and writing A2L measurements and characteristics by polling, curves and maps as tables, and flashing.
 - **Custom panes**: the values a job needs -- CANopen objects, XCP and CCP measurements and characteristics by their A2L names, or UDS data identifiers -- laid out as a form with labels and units. Built with no code, and polled into Signals and Plot.
 - **ASCII Log**: reads any CAN identifier as text, for devices that print a console into the data bytes.
-- **CAN off an oscilloscope**: frames that [pyscopegui](https://github.com/davhodg/pyscopegui), also on [PyPI](https://pypi.org/project/pyscopegui/), decodes from a scope's channel arrive by UDP multicast, and are traced, decoded and plotted like frames from an adapter.
+- **CAN off an oscilloscope**: frames that [pyscopegui](https://github.com/davhodg/pyscopegui), also on [PyPI](https://pypi.org/project/pyscopegui/), decodes from a scope's channel arrive by UDP multicast, and are traced, decoded and plotted like frames from an adapter. The other way, pycangui sends its signals to pyscopegui, to show beside its instruments and to trigger on.
 - **Python** hooks with hot reload, replaceable components (your own CAN interface, ISO-TP transport, or XCP or CCP engine), a live console and *Run script*.
 - **Plugins** that add a pane of their own, from the plugin lists in *Manage plugins* or a zip:
   - [Motor control (CiA 402)](https://github.com/davhodg/pycangui-cia402): drives a motor controller -- its state, its mode, its target and what it is doing.
