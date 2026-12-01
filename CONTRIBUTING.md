@@ -73,8 +73,8 @@ folder is `.venv/bin` rather than `.venv\Scripts`.
 .venv\Scripts\python -m ruff format .
 ```
 
-The suite is a thousand Qt tests and splits cleanly across processes, so `-n auto` runs it in well
-under a minute rather than six. Leave it off when running a single file: starting the workers
+The suite is over three thousand Qt tests and splits cleanly across processes, so `-n auto` runs
+it in a few minutes rather than a quarter of an hour. Leave it off when running a single file: starting the workers
 costs more than the file does.
 
 ruff sets the formatting, with lines of up to 100 characters. In prose -- the manual, the README,
@@ -91,11 +91,14 @@ pycangui, and these pages are where to look up exactly what an object offers.
 
 ## Continuous integration
 
-`.github/workflows/ci.yml` runs the tests and lint on every push: the latest Python on Windows and
-Linux, and the oldest supported Python on Linux as well, since bugs that only appear on the floor
-are real but rarely platform specific. The installer is built only for a release -- push a `v*`
-tag, or start the workflow by hand from the Actions tab -- and `.github/workflows/macos.yml` runs
-the tests on macOS for each release too.
+`.github/workflows/ci.yml` runs the tests and lint on every push, to any branch, so work is
+tested where it is done before it reaches master: the latest and the newest Python on Windows
+and Linux, Windows Server 2022 as the closest to Windows 10, and every supported Python down to
+the oldest on Linux, since bugs that only appear on the floor are real but rarely platform
+specific. `.github/workflows/macos.yml` runs the tests on macOS, Apple silicon and Intel, for a
+pull request, a release tag and a run by hand from the Actions tab, so ordinary pushes do not
+wait for two Macs. The installer is built only for a release -- push a `v*` tag, or start the
+workflow by hand.
 
 ## Building the Windows installer
 
