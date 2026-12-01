@@ -9,6 +9,14 @@ since the last version, and comes out in the next one.
 
 ## [Unreleased]
 
+### Changed
+
+- *Plugins > Install and manage plugins...* comes first, the plugin lists being where most plugins come from, and stays open beside the window; installing from a zip is *Install from file...*.
+
+### Fixed
+
+- Installing a plugin, or *Reload plugins*, no longer closes the other plugins' panes or docks them on the right: they stay open and where they were, renamed and second panes included.
+
 ## [0.7.0] - 2026-12-01
 
 ### Added

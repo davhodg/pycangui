@@ -8,7 +8,7 @@ switched off. Not a scare -- a plugin is the point, and most people installing
 one wrote it -- but the fact, said once, at the moment it is true: this is
 Python, it runs as part of the tool, and it can reach everything the tool can.
 
-The dialog behind *Manage plugins...* is deliberately two lists. "What have I
+The dialog behind *Install and manage plugins...* is deliberately two lists. "What have I
 got" and "what could I have" are different questions and people arrive with one
 of them; a single list holding both, some of it real and some of it an offer,
 answers neither well. What could be had comes from the plugin lists online
@@ -586,7 +586,7 @@ class ManagePlugins(QDialog):
     def __init__(self, parent: QWidget, actions: PluginActions) -> None:
         super().__init__(parent)
         self.actions = actions
-        self.setWindowTitle("Manage plugins")
+        self.setWindowTitle("Install and manage plugins")
         self.resize(560, 520)
         self._filling = False
 

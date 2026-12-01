@@ -10,9 +10,12 @@ own buttons, doing something pycangui has never heard of.
 ## Installing one
 
 A plugin is distributed as a **package**: a plain zip with a `plugin.py` at the
-top of it, which is what you send somebody. *Plugins > Install plugin...*
-unpacks one into `workspaces\<name>\plugins\` and loads it, and its pane
-opens straight away -- you asked for it, so you are shown what you got.
+top of it, which is what you send somebody. Most are installed from the plugin
+lists, in *Plugins > Install and manage plugins...* (below); one you have as a
+file, with *Plugins > Install from file...*. Either unpacks it into
+`workspaces\<name>\plugins\` and loads it, and its pane opens straight away --
+you asked for it, so you are shown what you got. The dialog stays open beside
+it, so the pane can be used straight away, and the next plugin installed.
 
 Each plugin has a menu of its own under *Plugins*, by its name. Its panes come
 first, ticked while on screen, the same entries as in the View menu; then
@@ -26,17 +29,17 @@ a package in any file manager and read it first; that is most of the reason it
 is a plain zip.
 
 It belongs to the [workspace](workspaces.md), the same as the hooks, because a screen for a
-product is knowledge about that product. *Manage plugins...* is the rest of
-it:
+product is knowledge about that product. *Install and manage plugins...* is
+the rest of it:
 
 * **the tick beside each one** switches it on and off. Off is designed to mean *not loaded
   at all* -- no pane, no menu entries, and none of its code running -- while the
   folder stays exactly as you left it, edits and all.
 * **Install from file...** installs a package, the same as *Plugins > Install
-  plugin...*.
+  from file...*.
 * **Check for plugins** reads the plugin lists online -- see below -- and fills
   *Available from the plugin lists* with what you have not got; **Install**
-  downloads one and installs it. It is the only time *Manage plugins* goes
+  downloads one and installs it. It is the only time this dialog goes
   online, and nothing is installed until you choose.
 * **Update...** installs the newer version a list offers over the one here,
   and is available only after a check has found one: the row says which
@@ -135,7 +138,7 @@ A package pycangui does not install can come with the plugin, or be named:
   naming both. One pycangui already has is not used from `lib`, and that is said.
 - **In `REQUIRES`**, in pip's form: `REQUIRES = ["pyserial>=3.5"]`. A plugin whose
   `REQUIRES` is not met is listed, saying what it needs, rather than failing to import.
-  Installing it, or *Install packages...* in *Plugins > Manage plugins...*, offers to fetch
+  Installing it, or *Install packages...* in *Plugins > Install and manage plugins...*, offers to fetch
   them with pip. The Windows build has no pip, so there it says what is missing; a package
   with compiled parts needs pycangui installed with pip.
 

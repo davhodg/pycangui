@@ -176,7 +176,7 @@ class PaneKind:
     #: Undo whatever ``build`` wired up, when an instance is removed.
     shutdown: Callable[[QWidget], None] | None = None
     #: The plugin's version, for a plugin's pane: on its title bar, so what is
-    #: installed can be seen without opening Manage plugins. Not on
+    #: installed can be seen without opening the plugins dialog. Not on
     #: ``title``, which the View menu and messages use.
     version: str = ""
     #: Open in front of the window the first time, rather than in the dock
@@ -427,13 +427,17 @@ class Panes(QObject):
         self._arranged.clear()
         self.ctx.settings.set("panes.arranged", [])
 
-    def remove(self, name: str) -> None:
+    def remove(self, name: str, forget: bool = True) -> None:
         """Close a pane for good. The first of a kind stays: it is the pane.
 
         Hiding and removing are different answers to different questions, and
         the dock's own close button gives the first one -- every pane can be
         put away and brought back from the View menu. This is the other one,
         which is why it is not on the title bar.
+
+        ``forget`` is False for a pane taken away only to be made again -- its
+        plugin reloading -- which keeps what is remembered about it: its name,
+        its settings, that it is open, and where it was.
         """
         kind = self.kinds.get(self._kind_of.get(name, ""))
         if kind is None or name == kind.name:
@@ -455,20 +459,22 @@ class Panes(QObject):
         self._came_from.pop(name, None)
         self._kind_of.pop(name, None)
         self._shown.pop(name, None)
-        if self._config.pop(name, None) is not None:
-            self._save_config()
         self._made_as.pop(name, None)
-        if (titles := self.titles()).pop(name, None) is not None:
-            self.ctx.settings.set("panes.titles", titles)
+        if forget:
+            if self._config.pop(name, None) is not None:
+                self._save_config()
+            if (titles := self.titles()).pop(name, None) is not None:
+                self.ctx.settings.set("panes.titles", titles)
         view = self._views.pop(name, None)
         self.window.removeDockWidget(dock)
         dock.setParent(None)
         dock.deleteLater()
         if view is not None and kind.shutdown is not None:
             kind.shutdown(view)
-        self.ctx.layout.remove(f"panes/{name}")  # whatever it had saved about itself
-        self._save_instances()
-        self._save_pane_state()
+        if forget:
+            self.ctx.layout.remove(f"panes/{name}")  # whatever it had saved about itself
+            self._save_instances()
+            self._save_pane_state()
         self.changed.emit()
 
     def _float_new(self, dock: QDockWidget, least: tuple[int, int] | None = None) -> None:
@@ -498,6 +504,10 @@ class Panes(QObject):
         that brought it is being unloaded, and leaving a dock behind whose
         contents belong to code that is no longer there would be worse than
         anything the rule protects against.
+
+        What is remembered about its panes is kept, as the plugin is usually
+        on its way back -- reloaded, updated, or switched on again -- and
+        should come back as it was. See ``MainWindow._reload_plugins``.
         """
         kind = self.kinds.get(kind_name)
         if kind is None:
@@ -510,7 +520,7 @@ class Panes(QObject):
         self.kinds[going.name] = going
         for name in [n for n, k in self._kind_of.items() if k == kind_name]:
             self._kind_of[name] = going.name
-            self.remove(name)
+            self.remove(name, forget=False)
         self.kinds.pop(going.name, None)
         self.kinds.pop(kind_name, None)
         self.changed.emit()
@@ -998,6 +1008,20 @@ class Panes(QObject):
                 )
         finally:
             self._restoring = False
+
+    def put_back(self, detached: set[str], on_top: set[str]) -> None:
+        """Detach and pin again panes that have been made anew -- a plugin's,
+        reloaded -- as they were before it."""
+        self.on_top |= {name for name in on_top if name in self.docks}
+        for name in detached:
+            if name in self.docks and name not in self.detached:
+                self.detach(name)
+        for name in on_top:
+            dock = self.docks.get(name)
+            # Not a hidden one: pinning a dock shows it.
+            if dock is not None and name not in self.detached and not dock.isHidden():
+                self._apply_on_top(dock)
+        self._save_pane_state()
 
     def restore_state(self) -> None:
         """Detach and pin again whatever was when pycangui last closed."""

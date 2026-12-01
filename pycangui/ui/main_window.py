@@ -841,6 +841,7 @@ class MainWindow(QMainWindow):
         )
         self.plugin_actions = PluginActions(self, self.ctx, self.plugins)
         self.plugin_actions.changed.connect(self._plugins_changed)
+        self._manage_dialog: ManagePlugins | None = None  # made the first time it is asked for
         for said in self.plugin_actions.retire_built_in():
             self.events.information(said)
         self.plugins.load_all()
@@ -2495,18 +2496,21 @@ class MainWindow(QMainWindow):
             none.setToolTip("Install one below, or see the manual for writing your own.")
 
         self.plugins_menu.addSeparator()
+        # The plugin lists first: they are where most plugins come from. A zip
+        # on disk is the less common way in, and says so in its name.
+        manage = icons.beside(
+            self.plugins_menu.addAction("Install and manage plugins...", self._manage_plugins),
+            icons.MANAGE,
+        )
+        manage.setToolTip(
+            "Find plugins to install, and update, switch off, remove or export the ones here."
+        )
         install = icons.beside(
-            self.plugins_menu.addAction("Install plugin...", self._install_plugin), icons.DOWNLOAD
+            self.plugins_menu.addAction("Install from file...", self._install_plugin), icons.OPEN
         )
         install.setToolTip(
             "A plugin package: a zip with a plugin.py in it. It is unpacked into\n"
             "this workspace, and you are told what is in it before it is."
-        )
-        manage = icons.beside(
-            self.plugins_menu.addAction("Manage plugins...", self._manage_plugins), icons.MANAGE
-        )
-        manage.setToolTip(
-            "Find plugins to install, and update, switch off, remove or export the ones here."
         )
 
         # Reload first and the folder second, as in the Tools menu.
@@ -2534,7 +2538,21 @@ class MainWindow(QMainWindow):
         self.plugin_actions.install_file(self)
 
     def _manage_plugins(self) -> None:
-        ManagePlugins(self, self.plugin_actions).exec()
+        """Open the plugins dialog, or bring it forward if it is open already.
+
+        Not modal: a plugin just installed opens its pane, and somebody who
+        has asked for it should be able to use it without closing the dialog
+        first -- or go on to install the next with the first in view.
+        """
+        if self._manage_dialog is None:
+            self._manage_dialog = ManagePlugins(self, self.plugin_actions)
+            # A plugin installed from the menu while it is open is listed too.
+            self.plugin_actions.changed.connect(lambda _name: self._manage_dialog.refresh())
+        else:
+            self._manage_dialog.refresh()
+        self._manage_dialog.show()
+        self._manage_dialog.raise_()
+        self._manage_dialog.activateWindow()
 
     @Slot(str)
     def _plugins_changed(self, bring_forward: str) -> None:
@@ -2550,7 +2568,21 @@ class MainWindow(QMainWindow):
             record.app.show_panes()
 
     def _reload_plugins(self) -> None:
+        """Load the plugins again, their panes left open and where they were.
+
+        Loading again takes every plugin's panes away and makes them anew, so
+        what the window looked like is taken first and put back after: without
+        it, installing a second plugin closed the first one's pane, and opened
+        again it docked on the right rather than where it had been.
+        """
+        state = self.saveState(LAYOUT_VERSION)
+        detached = set(self.panes.detached)
+        on_top = set(self.panes.on_top)
         self.plugins.load_all()
+        # The extra panes of a plugin's kinds, which went with it.
+        self.panes.restore_instances()
+        self.restoreState(state, LAYOUT_VERSION)
+        self.panes.put_back(detached, on_top)
         bad = self.plugins.errors()
         say = self.events.warning if bad else self.events.information
         say(

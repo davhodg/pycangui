@@ -12,7 +12,7 @@ with the comparison still in it, and what its two sides were set to is
 remembered from one day to the next.
 
 It was a plugin until pycangui 0.2. A copy of that plugin left in a workspace
-is no longer run, and *Plugins > Manage plugins...* lists it as switched off,
+is no longer run, and *Plugins > Install and manage plugins...* lists it as switched off,
 saying so; it can be removed there.
 
 Each side is a **DCF or EDS file**, or a **node on the bus**. Pick two, press

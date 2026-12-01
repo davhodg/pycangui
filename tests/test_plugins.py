@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QSettings
+from PySide6.QtCore import QSettings, Qt
 from PySide6.QtWidgets import QMessageBox
 
 from pycangui.core import plugin_package
@@ -228,8 +228,8 @@ def test_with_nothing_installed_the_menu_still_shows_the_way_in(app, window):
     so this menu is the first thing anybody sees of plugins."""
     assert entries(window.plugins_menu) == [
         "No plugins installed",
-        "Install plugin...",
-        "Manage plugins...",
+        "Install and manage plugins...",
+        "Install from file...",
         "Reload plugins",
         "Open plugins folder",
     ]
@@ -460,6 +460,89 @@ def test_a_plugin_pane_comes_back_where_it_was_left(app, tmp_path, monkeypatch):
     settle(app)
     assert second.panes.docks["demo:screen"].isVisible(), "open when it was left open"
     second.close()
+
+
+# --- loading them again -----------------------------------------------------------------
+# Loading again takes every plugin's panes away and makes them anew. Somebody
+# who installs a second plugin should not find the first one's pane gone, or
+# docked somewhere they never put it.
+def reloaded(app, window):
+    window._reload_plugins()
+    settle(app)
+
+
+def test_an_open_plugin_pane_stays_open_and_floating_over_a_reload(app, window):
+    write_plugin(window, "demo", PANE.format(what="hello"))
+    reloaded(app, window)
+    window.panes.show("demo:screen", floating=True)
+    settle(app)
+    before = window.panes.docks["demo:screen"]
+    assert before.isFloating()
+    where = before.geometry()
+
+    reloaded(app, window)
+    after = window.panes.docks["demo:screen"]
+    assert after is not before, "made anew"
+    assert after.isVisible()
+    assert after.isFloating(), "not docked on the right"
+    assert after.geometry() == where
+
+
+def test_a_docked_plugin_pane_stays_in_its_dock_over_a_reload(app, window):
+    write_plugin(window, "demo", PANE.format(what="hello"))
+    reloaded(app, window)
+    dock = window.panes.docks["demo:screen"]
+    window.addDockWidget(Qt.LeftDockWidgetArea, dock)
+    dock.show()
+    settle(app)
+
+    reloaded(app, window)
+    after = window.panes.docks["demo:screen"]
+    assert after.isVisible()
+    assert not after.isFloating()
+    assert window.dockWidgetArea(after) == Qt.LeftDockWidgetArea
+
+
+def test_a_closed_plugin_pane_stays_closed_over_a_reload(app, window):
+    write_plugin(window, "demo", PANE.format(what="hello"))
+    reloaded(app, window)
+    reloaded(app, window)
+    assert not window.panes.docks["demo:screen"].isVisible()
+
+
+def test_a_plugin_panes_name_and_second_pane_survive_a_reload(app, window):
+    write_plugin(window, "versioned", VERSIONED.format(version="1.2"))
+    reloaded(app, window)
+    second = window.panes.add("versioned:screen")
+    window.panes.rename("versioned:screen", "Mine")
+
+    reloaded(app, window)
+    assert window.panes.docks["versioned:screen"].windowTitle() == "Mine"
+    assert second in window.panes.docks
+
+
+def test_a_plugin_pane_in_a_window_of_its_own_is_there_again_after_a_reload(app, window):
+    write_plugin(window, "demo", PANE.format(what="hello"))
+    reloaded(app, window)
+    window.panes.detach("demo:screen")
+    settle(app)
+
+    reloaded(app, window)
+    assert "demo:screen" in window.panes.detached
+    assert window.panes.detached["demo:screen"].isVisible()
+
+
+def test_manage_plugins_leaves_the_window_usable(app, window):
+    """A plugin installed from it opens its pane in the window, which has to be
+    usable without closing the dialog first."""
+    window._manage_plugins()
+    settle(app)
+    dialog = window._manage_dialog
+    assert dialog.isVisible()
+    assert not dialog.isModal()
+    window._manage_plugins()
+    assert window._manage_dialog is dialog, "one dialog, brought forward"
+    dialog.close()
 
 
 # --- installing one ------------------------------------------------------------------------

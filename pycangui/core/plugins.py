@@ -125,8 +125,8 @@ class Info:
 
 #: Why a plugin was not loaded, when what it needs is not here.
 NEEDS = (
-    "Not loaded: it needs {needs}, not installed here. Plugins > Manage plugins... "
-    "offers to install it, where pip is available."
+    "Not loaded: it needs {needs}, not installed here. Plugins > Install and manage "
+    "plugins... offers to install it, where pip is available."
 )
 
 #: The module-level names read out of a plugin file without running it.
