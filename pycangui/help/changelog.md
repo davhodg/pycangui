@@ -9,6 +9,8 @@ since the last version, and comes out in the next one.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-01
+
 ### Added
 
 - Plugin API 3: devices, and devices a plugin provides by a protocol of its own; settings, Python Console names, hooks, values into Signals and Plot, needed packages (`REQUIRES` and a `lib` folder) and a helper program of a plugin's own, so a plugin imports nothing of pycangui's.
@@ -24,7 +26,7 @@ since the last version, and comes out in the next one.
 ### Changed
 
 - The CiA 402 plugin is 2.0, in its own repository (pycangui-cia402): it drives a device through plugin API 3 rather than reaching into pycangui.
-- CI runs on every branch, not only master.
+- CI runs on every branch, not only master, and tests pull requests on macOS too.
 
 ### Removed
 
@@ -450,7 +452,8 @@ The first release, on PyPI (`pip install pycangui`) and as a Windows installer.
 - **Simulated nodes** on a virtual bus or a real adapter, and gateways between channels.
 - **Workspaces**, one per product, exported and imported as one zip.
 
-[Unreleased]: https://github.com/davhodg/pycangui/compare/v0.6.2...HEAD
+[Unreleased]: https://github.com/davhodg/pycangui/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/davhodg/pycangui/compare/v0.6.2...v0.7.0
 [0.6.2]: https://github.com/davhodg/pycangui/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/davhodg/pycangui/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/davhodg/pycangui/compare/v0.5.2...v0.6.0
