@@ -284,6 +284,7 @@ def _empty_list(odts: int, event: int | None = None) -> dict:
         "sizes": [None] * odts,  # entries allocated in each ODT; None, as many as fit
         "event": event if event is not None else 0,
         "timestamp": False,
+        "prescaler": 1,
         "selected": False,
         "running": False,
         "first_pid": 0,
@@ -317,7 +318,7 @@ def _send_daq(node) -> None:
         if not daq["running"]:
             continue
         _name, every, _cycle, _unit = EVENTS[daq["event"]]
-        if node.state.polls % every:
+        if node.state.polls % (every * daq["prescaler"]):
             continue
         for index, odt in enumerate(daq["odts"]):
             if not odt:
@@ -471,7 +472,8 @@ def _daq(node, command: int, data: bytes) -> bytes:
     lists = node.state.daq
     if command == GET_DAQ_PROCESSOR_INFO:
         dynamic = node.state.daq_dynamic
-        properties = (0x01 if dynamic else 0x00) | 0x10  # dynamic or not; timestamps
+        # Dynamic or not; prescalers; timestamps.
+        properties = (0x01 if dynamic else 0x00) | 0x02 | 0x10
         max_daq = MAX_DAQ_DYNAMIC if dynamic else len(STATIC_LISTS)
         # MAX_DAQ, MAX_EVENT_CHANNEL, MIN_DAQ (none predefined), and the key
         # byte: absolute ODT numbers, one byte of PID.
@@ -586,6 +588,8 @@ def _daq(node, command: int, data: bytes) -> bytes:
             return bytes([ERROR, ERR_DAQ_CONFIG])
         lists[number]["event"] = event
         lists[number]["timestamp"] = bool(mode & MODE_TIMESTAMP)
+        # Sent every this many times the event happens; 0 is taken as 1.
+        lists[number]["prescaler"] = max(1, data[6]) if len(data) > 6 else 1
         return bytes([POSITIVE])
 
     return bytes([ERROR, ERR_CMD_UNKNOWN])

@@ -202,6 +202,7 @@ def _empty_list(number: int) -> dict:
         "first_pid": sum(DAQ_LISTS[:number]),
         "event": None,
         "last": 0,
+        "prescaler": 1,
         "prepared": False,
         "running": False,
     }
@@ -220,7 +221,7 @@ def _send_daq(node) -> None:
     last one asked for: the PID, then the elements' bytes one after another."""
     for number in sorted(node.state.daq):
         daq = node.state.daq[number]
-        if not daq["running"] or node.state.polls % EVENTS[daq["event"]]:
+        if not daq["running"] or node.state.polls % (EVENTS[daq["event"]] * daq["prescaler"]):
             continue
         for index in range(daq["last"] + 1):
             packet = bytearray([daq["first_pid"] + index])
@@ -403,7 +404,8 @@ def _daq(node, command: int, counter: int, body: bytes) -> bytes:
         return _answer(ACKNOWLEDGE, counter)
     if last >= len(daq["odts"]) or event not in EVENTS:
         return _answer(ERR_OUT_OF_RANGE, counter)
-    daq.update(last=last, event=event, prepared=mode == 2, running=mode == 1)
+    every = max(1, struct.unpack(">H", body[4:6])[0])  # 0 is taken as 1
+    daq.update(last=last, event=event, prescaler=every, prepared=mode == 2, running=mode == 1)
     return _answer(ACKNOWLEDGE, counter)
 
 

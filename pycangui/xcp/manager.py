@@ -54,6 +54,9 @@ DEFAULT_COMPONENT = "xcp-builtin"
 
 #: Where each measurement's chosen rate is kept: its event, or None for polled.
 RATES_KEY = "xcp.rates"
+#: The prescalers offered on each event, where the slave has them: every
+#: second, fifth and tenth time. One giving another event's period is left out.
+PRESCALERS = (2, 5, 10)
 #: How long after a change of what is measured the DAQ lists are set up
 #: again: ticking several in a row sets them up once, not once for each.
 REBUILD_AFTER_MS = 300
@@ -160,7 +163,8 @@ class XcpManager(QObject):
         self._slave_events: list[daqs.Event] = []
         #: Each measurement's chosen event, or None for polled, by name.
         saved = ctx.settings.get(RATES_KEY, {})
-        self._rates: dict[str, int | None] = dict(saved) if isinstance(saved, dict) else {}
+        #: By name: an event, [event, prescaler], or None for polled.
+        self._rates: dict = dict(saved) if isinstance(saved, dict) else {}
         #: What the running lists hold, and how to read their packets.
         self._decoder: daqs.Decoder | None = None
         self._daq_names: set[str] = set()
@@ -975,30 +979,82 @@ class XcpManager(QObject):
             return [e for e in events if e.channel in own]
         return events
 
-    def rate(self, name: str) -> int | None:
-        """Which event a measurement is measured on, or None for polled.
+    def _chosen(self, name: str) -> tuple[int | None, int]:
+        """The event a measurement is measured on, or None for polled, and its
+        prescaler.
 
         What was chosen for it, if that is still one of the events; then the
         first of the A2L's events for it; then the fastest event there is.
         """
         allowed = {e.channel for e in self.events_for(name)}
         if not allowed:
-            return None
+            return None, 1
         if name in self._rates:
-            chosen = self._rates[name]
-            if chosen is None or chosen in allowed:
-                return chosen
+            stored = self._rates[name]
+            event, every = stored if isinstance(stored, (list, tuple)) else (stored, 1)
+            if event is None:
+                return None, 1
+            if event in allowed:
+                prescaled = self._processor is not None and self._processor.prescaler
+                return event, max(1, int(every)) if prescaled else 1
         param = self.a2l.find(name) if self.a2l else None
         for channel in self._a2l_choice(param)[0]:
             if channel in allowed:
-                return channel
+                return channel, 1
         timed = [e for e in self.events_for(name) if e.period > 0]
         fastest = min(timed, key=lambda e: e.period) if timed else self.events_for(name)[0]
-        return fastest.channel
+        return fastest.channel, 1
 
-    def set_rate(self, name: str, event: int | None) -> None:
-        """Measure on ``event``, or polled for None; kept for next time."""
-        self._rates[name] = event
+    def rate(self, name: str) -> int | None:
+        """Which event a measurement is measured on, or None for polled."""
+        return self._chosen(name)[0]
+
+    def prescaler(self, name: str) -> int:
+        """Every how many times its event happens a measurement is sent."""
+        return self._chosen(name)[1]
+
+    def rate_label(self, name: str) -> str:
+        """Its rate as the pane shows it; "" for polled."""
+        event, every = self._chosen(name)
+        return "" if event is None else self._label(event, every)
+
+    def _label(self, event: int, every: int) -> str:
+        """An event, or every so many times it happens, by name: 10 ms (10 ms),
+        or 50 ms: 10 ms, 1 in 5."""
+        known = {e.channel: e for e in self.events}
+        found = known.get(event)
+        if found is None:
+            name = f"event {event}"
+            return name if every == 1 else f"{name}, 1 in {every}"
+        if every == 1:
+            return found.shown
+        name = found.name or f"event {event}"
+        if not found.period:
+            return f"{name}, 1 in {every}"
+        return f"{daqs.period_text(found.period * every)}: {name}, 1 in {every}"
+
+    def rates_for(self, name: str) -> list[tuple[str, int, int]]:
+        """What this one may be measured at, quickest first: each of its events,
+        and where the slave has prescalers, each of them every so many times --
+        leaving out a period one of its events already has. Each is (label,
+        event, prescaler)."""
+        events = self.events_for(name)
+        found = [(e.period, e.channel, 1) for e in events]
+        if self._processor is not None and self._processor.prescaler:
+            periods = {round(e.period, 9) for e in events if e.period}
+            for event in events:
+                for every in PRESCALERS if event.period else ():
+                    period = round(event.period * every, 9)
+                    if period not in periods:
+                        periods.add(period)
+                        found.append((event.period * every, event.channel, every))
+        found.sort(key=lambda f: (f[0] == 0, f[0]))  # no fixed rate last
+        return [(self._label(event, every), event, every) for _p, event, every in found]
+
+    def set_rate(self, name: str, event: int | None, prescaler: int = 1) -> None:
+        """Measure on ``event``, every ``prescaler`` times it happens, or polled
+        for None; kept for next time."""
+        self._rates[name] = event if event is None or prescaler <= 1 else [event, prescaler]
         self._ctx.settings.set(RATES_KEY, dict(self._rates))
         if self._processor is not None:
             self._daq_timer.start()
@@ -1029,9 +1085,10 @@ class XcpManager(QObject):
         wanted = {}
         if not self._paused:
             for name, param in self._polled.items():
-                if (event := self.rate(name)) is not None:
-                    wanted[name] = (param, event)
-        key = tuple(sorted((name, event) for name, (_p, event) in wanted.items()))
+                event, every = self._chosen(name)
+                if event is not None:
+                    wanted[name] = (param, event, every)
+        key = tuple(sorted((name, e, n) for name, (_p, e, n) in wanted.items()))
         if key == self._daq_key:
             return
         self._daq_key = key
@@ -1047,11 +1104,11 @@ class XcpManager(QObject):
             self._submit("DAQ", stop)
             return
         measured = [
-            daqs.Measured(name, p.address, DATATYPES[p.datatype][1], event, p.extension)
-            for name, (p, event) in wanted.items()
+            daqs.Measured(name, p.address, DATATYPES[p.datatype][1], event, p.extension, every)
+            for name, (p, event, every) in wanted.items()
         ]
         plan = daqs.plan(measured, processor, self.info.max_dto, static_lists=static)
-        params = {name: p for name, (p, _event) in wanted.items()}
+        params = {name: p for name, (p, _e, _n) in wanted.items()}
 
         def start() -> str:
             self._decoder = None  # the old lists' packets are not this plan's
@@ -1067,8 +1124,7 @@ class XcpManager(QObject):
             for name in self._daq_names:
                 if params[name].choices:
                     self._signals.set_choices(f"XCP/{name}", params[name].choices)
-            names = {e.channel: e.shown for e in self.events}
-            on = ", ".join(sorted({names.get(d.event, f"event {d.event}") for d in plan.lists}))
+            on = "; ".join(sorted({self._label(d.event, d.prescaler) for d in plan.lists}))
             said = f"DAQ: {len(self._daq_names)} measured by the ECU, on {on}"
             for name, why in plan.refused:
                 said += f"; {name} polled instead: {why}"

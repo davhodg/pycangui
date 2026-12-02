@@ -964,8 +964,9 @@ class NativeCanEngine(XcpEngine):
                     self.command(daq.CMD_WRITE_DAQ, payload + self._pack_address(entry.address))
         mode = daq.MODE_TIMESTAMP if processor.timestamp_size else 0
         for each in plan.lists:
-            # Prescaler 1, every time the event happens; priority 0.
-            payload = bytes([mode]) + word(each.number) + word(each.event) + bytes([1, 0])
+            # The list's prescaler, 1 for every time the event happens; priority 0.
+            every = bytes([min(max(each.prescaler, 1), 0xFF), 0])
+            payload = bytes([mode]) + word(each.number) + word(each.event) + every
             self.command(daq.CMD_SET_DAQ_LIST_MODE, payload)
         first_pids = {}
         for each in plan.lists:

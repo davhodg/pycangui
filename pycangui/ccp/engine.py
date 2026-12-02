@@ -356,9 +356,10 @@ class CanCcpEngine(XcpEngine):
         return first_pids
 
     def _start_stop(self, mode: int, each: daq.DaqList) -> None:
-        """START_STOP: the list, its last ODT, its event, prescaler 1."""
+        """START_STOP: the list, its last ODT, its event and its prescaler."""
         last = max(len(each.odts) - 1, 0)
-        payload = bytes([mode, each.number, last, each.event & 0xFF]) + struct.pack(">H", 1)
+        every = struct.pack(">H", min(max(each.prescaler, 1), 0xFFFF))
+        payload = bytes([mode, each.number, last, each.event & 0xFF]) + every
         self.command(CMD_START_STOP, payload)
 
     def _start_stop_all(self, mode: int) -> bool:

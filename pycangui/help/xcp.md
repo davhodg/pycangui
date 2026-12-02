@@ -133,7 +133,9 @@ so in the output, with how many events it has, and the **Rate** column appears
 beside *Plot*. Click a row's rate to choose *polled* or one of the events; the
 choice is kept for next time. Until one is chosen, a measurement is on the
 event its A2L gives it (`DAQ_EVENT` in its `IF_DATA XCP`), otherwise on the
-fastest. The events are named as the A2L's `DAQ` block names them, or as the
+fastest. Where the slave has prescalers -- every CCP slave does -- each
+event is offered every second, fifth and tenth time it happens too, *50 ms: 10
+ms, 1 in 5*, unless another event already has that period. The events are named as the A2L's `DAQ` block names them, or as the
 slave does where the A2L has none; a measurement the A2L ties to a
 `FIXED_EVENT_LIST` can be put only on those.
 
@@ -154,7 +156,8 @@ nothing to choose, and everything is polled. A CCP packet carries no
 timestamp, so its values are timed by when they arrive. A slave without
 START_STOP_ALL has its lists started and stopped one at a time.
 
-Not yet: the slave's predefined lists, prescalers, and stimulation (STIM).
+Not done: the slave's predefined lists, which are left alone, and
+stimulation (STIM).
 
 ## Transfer: flashing, uploading and checksums
 

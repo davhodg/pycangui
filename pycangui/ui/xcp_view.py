@@ -998,11 +998,7 @@ class XcpView(QWidget):
         a slave without DAQ."""
         if not self.manager.events:
             return ""
-        event = self.manager.rate(name)
-        if event is None:
-            return POLLED
-        names = {e.channel: e.shown for e in self.manager.events}
-        return names.get(event, f"event {event}")
+        return self.manager.rate_label(name) or POLLED
 
     def _rows(self):
         """Every row with a tick, an array's values included."""
@@ -1027,22 +1023,23 @@ class XcpView(QWidget):
         if column != RATE_COLUMN or not item.flags() & Qt.ItemIsUserCheckable:
             return
         name = item.data(0, ROLE_NAME) or ""
-        events = self.manager.events_for(name)
-        if not events:
+        rates = self.manager.rates_for(name)
+        if not rates:
             return
         menu = QMenu(self)
-        chosen = self.manager.rate(name)
-        for label, event in [(POLLED, None), *((e.shown, e.channel) for e in events)]:
+        chosen = (self.manager.rate(name), self.manager.prescaler(name))
+        for label, event, every in [(POLLED, None, 1), *rates]:
             action = menu.addAction(label)
             action.setCheckable(True)
-            action.setChecked(event == chosen)
-            action.setData(event)
+            action.setChecked((event, every) == chosen)
+            action.setData([event, every])
         rect = self.tree.visualItemRect(item)
         left = self.tree.header().sectionViewportPosition(RATE_COLUMN)
         picked = menu.exec(self.tree.viewport().mapToGlobal(rect.bottomLeft() + QPoint(left, 0)))
         if picked is None:
             return
-        self.manager.set_rate(name, picked.data())
+        event, every = picked.data()
+        self.manager.set_rate(name, event, every)
         was_updating, self._updating = self._updating, True
         item.setText(RATE_COLUMN, self._rate_text(name))
         self._updating = was_updating

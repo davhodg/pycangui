@@ -102,6 +102,27 @@ def test_values_are_converted_as_the_a2l_says(stack):
     assert hub.get("XCP/BatteryVoltage").values[-1] == pytest.approx(13.2)
 
 
+def test_the_rates_offered_are_each_event_and_every_so_many_times_it_happens(stack):
+    manager, *_ = stack
+    offered = [(event, every) for _label, event, every in manager.rates_for("EngineSpeed")]
+    assert offered[0] == (0, 1), "the quickest first"
+    assert (0, 5) in offered
+    assert (1, 1) in offered
+    assert (0, 10) not in offered, "the 100 ms event already gives that period"
+
+
+def test_a_prescaled_rate_has_the_ecu_send_it_less_often(stack):
+    manager, hub, _bus, node, _ctx = stack
+    manager.set_rate("EngineSpeed", 0, 5)
+    manager.set_polled("EngineSpeed", True)
+    wait_until(lambda: manager.measured_by_daq("EngineSpeed"))
+    assert [d["prescaler"] for d in node.state.daq.values() if d["running"]] == [5]
+    before = samples(hub, "EngineSpeed")
+    settle(0.5)
+    assert 3 <= samples(hub, "EngineSpeed") - before <= 25, "about 20 a second, not 100"
+    assert manager.prescaler("EngineSpeed") == 5
+
+
 def test_chosen_polled_it_is_polled(stack):
     manager, hub, *_ = stack
     manager.set_rate("EngineSpeed", None)
@@ -195,7 +216,7 @@ def test_picking_a_rate_from_the_menu_sets_it(stack, monkeypatch):
 
     class PicksPolled(QMenu):
         def exec(self, *_args):
-            return next(a for a in self.actions() if a.data() is None)
+            return next(a for a in self.actions() if a.data()[0] is None)
 
     manager, *_ = stack
     view = XcpView(manager, manager._ctx)

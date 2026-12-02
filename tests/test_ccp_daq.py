@@ -137,3 +137,11 @@ def test_a_slave_without_daq_lists_is_polled(ccp):
     wait_until(lambda: samples(hub, "EngineSpeed") > 2)
     assert manager.events == []
     assert not manager.measured_by_daq("EngineSpeed")
+
+
+def test_a_prescaled_rate_is_sent_with_start_stop(stack):
+    manager, _hub, node = stack
+    manager.set_rate("EngineSpeed", 1, 2)
+    manager.set_polled("EngineSpeed", True)
+    wait_until(lambda: running(node))
+    assert [d["prescaler"] for d in node.state.daq.values() if d["running"]] == [2]

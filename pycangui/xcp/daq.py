@@ -234,9 +234,14 @@ class Event:
         name = self.name or f"event {self.channel}"
         if not self.period:
             return name
-        if self.period >= 1:
-            return f"{name} ({self.period:g} s)"
-        return f"{name} ({self.period * 1000:g} ms)"
+        return f"{name} ({period_text(self.period)})"
+
+
+def period_text(seconds: float) -> str:
+    """A period as it is read: 10 ms, 2 s."""
+    if seconds >= 1:
+        return f"{seconds:g} s"
+    return f"{seconds * 1000:g} ms"
 
 
 def parse_event_info(channel: int, data: bytes, name: str = "") -> Event:
@@ -257,6 +262,8 @@ class Measured:
     size: int
     event: int
     extension: int = 0
+    #: Sent every this many times the event happens: 1 for every time.
+    prescaler: int = 1
 
 
 @dataclass(frozen=True)
@@ -283,6 +290,8 @@ class DaqList:
     odts: list[Odt] = field(default_factory=list)
     #: Whether its first ODT carries a timestamp.
     timestamp: bool = False
+    #: Sent every this many times its event happens.
+    prescaler: int = 1
 
 
 @dataclass
@@ -368,7 +377,9 @@ def plan(
     max_odt: int = LAST_DTO_PID + 1,
     max_entries: int = 255,
 ) -> Plan:
-    """Lay the measurements out in lists and ODTs, one list for each event.
+    """Lay the measurements out in lists and ODTs, one list for each event
+    and prescaler: the prescaler is the list's, so a measurement sent every
+    fifth time is in a list of its own from one sent every time.
 
     A dynamic slave gets the lists made for it, numbered from its first one
     that is not predefined. A static slave's own lists are used, each event
@@ -378,39 +389,40 @@ def plan(
     """
     timestamp = processor.timestamp_size > 0
     refused: list[tuple[str, str]] = []
-    by_event: dict[int, list[Measured]] = {}
+    by_event: dict[tuple[int, int], list[Measured]] = {}
     for item in measured:
-        by_event.setdefault(item.event, []).append(item)
+        by_event.setdefault((item.event, max(1, item.prescaler)), []).append(item)
 
     lists: list[DaqList] = []
     if processor.dynamic:
         number = processor.min_daq
-        for event in sorted(by_event):
+        for key in sorted(by_event):
             if number >= processor.max_daq:
-                refused.extend((i.key, "the slave has no more DAQ lists") for i in by_event[event])
+                refused.extend((i.key, "the slave has no more DAQ lists") for i in by_event[key])
                 continue
             odts = _fill(
-                by_event[event], processor, max_dto, max_odt, max_entries, timestamp, refused
+                by_event[key], processor, max_dto, max_odt, max_entries, timestamp, refused
             )
             if odts:
-                lists.append(DaqList(number, event, odts, timestamp))
+                lists.append(DaqList(number, key[0], odts, timestamp, key[1]))
                 number += 1
     else:
         free = [s for s in static_lists or [] if not s.predefined]
         # The lists tied to an event first, so an event that has one does
         # not take a free list another event needs.
-        for event in sorted(by_event, key=lambda e: not any(s.fixed_event == e for s in free)):
+        for key in sorted(by_event, key=lambda k: not any(s.fixed_event == k[0] for s in free)):
+            event = key[0]
             chosen = next((s for s in free if s.fixed_event == event), None) or next(
                 (s for s in free if s.fixed_event is None), None
             )
             if chosen is None:
                 refused.extend(
-                    (i.key, f"no DAQ list is free for event {event}") for i in by_event[event]
+                    (i.key, f"no DAQ list is free for event {event}") for i in by_event[key]
                 )
                 continue
             free.remove(chosen)
             odts = _fill(
-                by_event[event],
+                by_event[key],
                 processor,
                 max_dto,
                 chosen.max_odt,
@@ -419,7 +431,7 @@ def plan(
                 refused,
             )
             if odts:
-                lists.append(DaqList(chosen.number, event, odts, timestamp))
+                lists.append(DaqList(chosen.number, event, odts, timestamp, key[1]))
     # Absolute identification numbers every ODT of every list in one byte.
     if processor.id_field == ID_ABSOLUTE:
         total = 0

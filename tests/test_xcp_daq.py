@@ -88,6 +88,17 @@ def test_one_list_per_event_numbered_after_the_predefined_ones():
     assert not the_plan.refused
 
 
+def test_one_event_at_two_prescalers_is_two_lists():
+    measured = [
+        Measured("a", 0x100, 2, event=0),
+        Measured("b", 0x102, 2, event=0, prescaler=5),
+        Measured("c", 0x104, 2, event=0, prescaler=5),
+    ]
+    the_plan = daq.plan(measured, DYNAMIC, 8)
+    assert [(d.event, d.prescaler) for d in the_plan.lists] == [(0, 1), (0, 5)]
+    assert keys(the_plan) == [[["a"]], [["b", "c"]]]
+
+
 def test_measurements_fill_an_odt_before_the_next_is_started():
     # Seven bytes after the one-byte PID.
     measured = [Measured(k, 0x100 + i * 4, 4 if k != "c" else 2, 0) for i, k in enumerate("abc")]
