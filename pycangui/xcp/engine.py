@@ -67,6 +67,7 @@ from pycangui.xcp import (
     RESOURCE_PGM,
     CalPage,
     ConnectInfo,
+    daq,
 )
 
 #: How long a classic CAN frame is: what a padded command is filled out to.
@@ -313,6 +314,33 @@ class XcpEngine(ABC):
         """Copy one page of ``segment`` over another."""
         raise UnsupportedError(f"this {self.protocol} engine cannot copy calibration pages")
 
+    # --- DAQ lists: optional -----------------------------------------------------------
+    #: Called with each DTO packet the slave sends, and when it arrived on the
+    #: shared clock, on the thread that reads the bus: see ``AnswerTap``.
+    on_daq = None
+
+    def daq_processor(self) -> daq.Processor:
+        """What kind of DAQ the slave has: static or dynamic, its lists,
+        events, identification field and timestamps."""
+        raise UnsupportedError(f"this {self.protocol} engine cannot run DAQ lists")
+
+    def daq_lists(self, processor: daq.Processor) -> list[daq.StaticList]:
+        """A static slave's lists, each with its limits and any fixed event."""
+        raise UnsupportedError(f"this {self.protocol} engine cannot run DAQ lists")
+
+    def daq_events(self, processor: daq.Processor) -> list[daq.Event]:
+        """The slave's events as it describes them; [] for one that will not."""
+        return []
+
+    def daq_start(self, plan: daq.Plan, processor: daq.Processor) -> dict[int, int]:
+        """Set the lists up as ``plan`` says and start them together. Returns
+        each list's first PID, which the decoder needs."""
+        raise UnsupportedError(f"this {self.protocol} engine cannot run DAQ lists")
+
+    def daq_stop(self) -> None:
+        """Stop every list."""
+        raise UnsupportedError(f"this {self.protocol} engine cannot run DAQ lists")
+
     def owns_frame(self, frame: Frame) -> str | None:
         """Optional: label a frame for the trace ("XCP cmd" / "XCP resp")."""
         return None
@@ -324,6 +352,11 @@ class XcpEngine(ABC):
 
 class AnswerTap(can.Listener):
     """Hands an engine its slave's answers on the thread that reads the bus.
+
+    DAQ packets come on the same identifier as the answers, told apart by
+    their PID: from 0xFC up is the command layer, below it a DTO. Those go
+    to the engine's ``on_daq`` and never into the answers, where a running
+    list would bury the answer a command is waiting for.
 
     They used to come round by the window: collected by the reader, handed
     over every few milliseconds on the window's thread, and only then put
@@ -356,7 +389,12 @@ class AnswerTap(can.Listener):
             and msg.arbitration_id == engine.res_id
             and bool(msg.is_extended_id) == engine.extended
         ):
-            engine._responses.put(bytes(msg.data))
+            data = bytes(msg.data)
+            if data and data[0] <= daq.LAST_DTO_PID:
+                if (on_daq := getattr(engine, "on_daq", None)) is not None:
+                    on_daq(data, self._bus.now())
+                return
+            engine._responses.put(data)
 
     def on_error(self, exc: Exception) -> None:
         pass  # the bus reports its own
@@ -397,6 +435,7 @@ class NativeCanEngine(XcpEngine):
         self._pgm_block = (False, 0, 0)
         #: T1 to T7, in seconds: the A2L's PROTOCOL_LAYER, where the manager has one.
         self.timeouts = dict(DEFAULT_TIMEOUTS)
+        self.on_daq = None
         self._answers = AnswerTap(bus, self)
 
     can_reset = True
@@ -844,6 +883,90 @@ class NativeCanEngine(XcpEngine):
         # The checksum type, two reserved bytes, then the checksum as a DWORD.
         order = ">I" if self._big_endian else "<I"
         return r[0], struct.unpack(order, r[3:7])[0], 4
+
+    # --- DAQ lists ------------------------------------------------------------------
+    def _word(self, value: int) -> bytes:
+        return struct.pack(">H" if self._big_endian else "<H", value)
+
+    def daq_processor(self) -> daq.Processor:
+        # Parsed with the PID in front, as the slave sent them.
+        answer = bytes([PID_RES]) + self.command(daq.CMD_GET_DAQ_PROCESSOR_INFO)
+        processor = daq.parse_processor(answer, self._big_endian)
+        answer = bytes([PID_RES]) + self.command(daq.CMD_GET_DAQ_RESOLUTION_INFO)
+        return daq.with_resolution(processor, answer, self._big_endian)
+
+    def daq_lists(self, processor: daq.Processor) -> list[daq.StaticList]:
+        lists = []
+        for number in range(processor.max_daq):
+            answer = self.command(daq.CMD_GET_DAQ_LIST_INFO, bytes([0]) + self._word(number))
+            lists.append(daq.parse_list_info(number, bytes([PID_RES]) + answer, self._big_endian))
+        return lists
+
+    def daq_events(self, processor: daq.Processor) -> list[daq.Event]:
+        """GET_DAQ_EVENT_INFO for each channel, its name uploaded from where
+        the slave puts the MTA. Optional: a slave without it gives []."""
+        events = []
+        for channel in range(processor.max_events):
+            try:
+                answer = self.command(daq.CMD_GET_DAQ_EVENT_INFO, bytes([0]) + self._word(channel))
+            except XcpError as exc:
+                if exc.code == ERR_CMD_UNKNOWN:
+                    return []
+                raise
+            length = answer[2] if len(answer) > 2 else 0
+            name = ""
+            if length:
+                try:
+                    name = self._upload(length).split(b"\x00", 1)[0].decode("latin-1")
+                except (XcpError, TimeoutError):
+                    pass  # a name is a nicety; the event is still one
+            events.append(daq.parse_event_info(channel, bytes([PID_RES]) + answer, name))
+        return events
+
+    def daq_start(self, plan: daq.Plan, processor: daq.Processor) -> dict[int, int]:
+        """The lists made (dynamic) or cleared (static), their entries written,
+        their mode and event set, each selected, and all started at once."""
+        word = self._word
+        if plan.dynamic:
+            # In this order and no other: every ALLOC_ODT before any
+            # ALLOC_ODT_ENTRY, as the standard has it.
+            self.command(daq.CMD_FREE_DAQ)
+            if plan.lists:
+                self.command(daq.CMD_ALLOC_DAQ, bytes([0]) + word(len(plan.lists)))
+            for each in plan.lists:
+                count = bytes([len(each.odts)])
+                self.command(daq.CMD_ALLOC_ODT, bytes([0]) + word(each.number) + count)
+            for each in plan.lists:
+                for index, odt in enumerate(each.odts):
+                    sizes = bytes([index, len(odt.entries)])
+                    self.command(daq.CMD_ALLOC_ODT_ENTRY, bytes([0]) + word(each.number) + sizes)
+        else:
+            for each in plan.lists:
+                self.command(daq.CMD_CLEAR_DAQ_LIST, bytes([0]) + word(each.number))
+        for each in plan.lists:
+            for index, odt in enumerate(each.odts):
+                where = bytes([0]) + word(each.number) + bytes([index, 0])
+                self.command(daq.CMD_SET_DAQ_PTR, where)
+                for entry in odt.entries:
+                    # No bit offset: whole bytes. The pointer moves on by itself.
+                    payload = bytes([0xFF, entry.size, entry.extension & 0xFF])
+                    self.command(daq.CMD_WRITE_DAQ, payload + self._pack_address(entry.address))
+        mode = daq.MODE_TIMESTAMP if processor.timestamp_size else 0
+        for each in plan.lists:
+            # Prescaler 1, every time the event happens; priority 0.
+            payload = bytes([mode]) + word(each.number) + word(each.event) + bytes([1, 0])
+            self.command(daq.CMD_SET_DAQ_LIST_MODE, payload)
+        first_pids = {}
+        for each in plan.lists:
+            select = bytes([daq.SELECT]) + word(each.number)
+            answer = self.command(daq.CMD_START_STOP_DAQ_LIST, select)
+            first_pids[each.number] = answer[0] if answer else 0
+        if plan.lists:
+            self.command(daq.CMD_START_STOP_SYNCH, bytes([daq.SYNCH_START_SELECTED]))
+        return first_pids
+
+    def daq_stop(self) -> None:
+        self.command(daq.CMD_START_STOP_SYNCH, bytes([daq.SYNCH_STOP_ALL]))
 
     def close(self) -> None:
         self._answers.close()
