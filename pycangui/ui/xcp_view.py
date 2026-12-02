@@ -9,7 +9,7 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
-from PySide6.QtCore import Qt, Slot
+from PySide6.QtCore import QPoint, Qt, Slot
 from PySide6.QtGui import QPalette, QTextCursor
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -148,6 +148,18 @@ FROM_A2L_TIP = (
     "Ticked, the two boxes show the A2L's and are not typed into; unticked,\n"
     "they are yours again. Only shown for an A2L that has them."
 )
+#: The column a plotted value's rate is chosen in: polled, or a DAQ event.
+RATE_COLUMN = 6
+RATE_TIP = (
+    "How a value ticked for the plot is measured. Polled: pycangui asks for\n"
+    "it ten times a second. An event: the ECU sends it itself, every time\n"
+    "the event happens, with its own timestamp. Click to choose. Shown when\n"
+    "the slave has DAQ lists; what they cannot hold is polled instead, and\n"
+    "the log says why."
+)
+#: How a polled value's rate is shown.
+POLLED = "polled"
+
 GROUP_TIP = (
     "Show one of the A2L's GROUPs or FUNCTIONs: the file's own way of sorting\n"
     "its parameters, with the groups inside the one chosen. The filter box\n"
@@ -402,7 +414,12 @@ class XcpView(QWidget):
 
         # --- parameter tree -----------------------------------------------------
         self.tree = QTreeWidget()
-        self.tree.setHeaderLabels(["Parameter", "Kind", "Type", "Value", "Unit", "Plot"])
+        self.tree.setHeaderLabels(["Parameter", "Kind", "Type", "Value", "Unit", "Plot", "Rate"])
+        self.tree.headerItem().setToolTip(RATE_COLUMN, RATE_TIP)
+        # Only for a slave with DAQ lists: anything else is polled, and a
+        # column saying so on every row says nothing.
+        self.tree.setColumnHidden(RATE_COLUMN, True)
+        self.tree.itemClicked.connect(self._on_clicked)
         self.tree.setFont(mono)
         self.widths = ColumnWidths(self.tree, ctx.settings, "xcp")
         self.tree.itemDoubleClicked.connect(self._on_double_clicked)
@@ -536,6 +553,7 @@ class XcpView(QWidget):
         manager.transferring.connect(self._transfer_running)
         manager.text.connect(self._on_text)
         manager.paged.connect(self._on_paged)
+        manager.events_known.connect(self._on_events)
         manager.connected.connect(lambda _on: self._ids_changed())
         self.engine_box.currentTextChanged.connect(lambda _n: self._engine_changed())
         ctx.pause.stop_all_requested.connect(self.stop_polling)
@@ -824,6 +842,7 @@ class XcpView(QWidget):
                     item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
                     # Still polled after the file was read again: ticked.
                     item.setCheckState(5, Qt.Checked if param.name in polled else Qt.Unchecked)
+                    item.setText(RATE_COLUMN, self._rate_text(param.name))
                 else:
                     # Listed, so the file is seen whole; grey, and nothing to
                     # tick, because there is nothing here that reads it.
@@ -881,6 +900,7 @@ class XcpView(QWidget):
             flags = child.flags() | Qt.ItemIsUserCheckable
             child.setFlags(flags | Qt.ItemIsEditable if element.writable else flags)
             child.setCheckState(5, Qt.Unchecked)
+            child.setText(RATE_COLUMN, self._rate_text(element.name))
             item.addChild(child)
             self._items[element.name] = child
         self._updating = was_updating
@@ -971,6 +991,61 @@ class XcpView(QWidget):
             self.manager.set_polled(name, item.checkState(5) == Qt.Checked)
             if self.plotted_only.isChecked():
                 self._apply_filter()  # unticking one while showing only those
+
+    # --- how each value is measured ----------------------------------------------------------
+    def _rate_text(self, name: str) -> str:
+        """The event a value is measured on, by name, or *polled*; nothing for
+        a slave without DAQ."""
+        if not self.manager.events:
+            return ""
+        event = self.manager.rate(name)
+        if event is None:
+            return POLLED
+        names = {e.channel: e.shown for e in self.manager.events}
+        return names.get(event, f"event {event}")
+
+    def _rows(self):
+        """Every row with a tick, an array's values included."""
+        for i in range(self.tree.topLevelItemCount()):
+            item = self.tree.topLevelItem(i)
+            yield item
+            for c in range(item.childCount()):
+                yield item.child(c)
+
+    @Slot(object)
+    def _on_events(self, events) -> None:
+        """The slave's DAQ events are known, or gone: the Rate column with them."""
+        self.tree.setColumnHidden(RATE_COLUMN, not events)
+        was_updating, self._updating = self._updating, True
+        for row in self._rows():
+            if row.flags() & Qt.ItemIsUserCheckable:
+                row.setText(RATE_COLUMN, self._rate_text(row.data(0, ROLE_NAME) or ""))
+        self._updating = was_updating
+
+    def _on_clicked(self, item: QTreeWidgetItem, column: int) -> None:
+        """A click on a row's rate: choose polled or an event."""
+        if column != RATE_COLUMN or not item.flags() & Qt.ItemIsUserCheckable:
+            return
+        name = item.data(0, ROLE_NAME) or ""
+        events = self.manager.events_for(name)
+        if not events:
+            return
+        menu = QMenu(self)
+        chosen = self.manager.rate(name)
+        for label, event in [(POLLED, None), *((e.shown, e.channel) for e in events)]:
+            action = menu.addAction(label)
+            action.setCheckable(True)
+            action.setChecked(event == chosen)
+            action.setData(event)
+        rect = self.tree.visualItemRect(item)
+        left = self.tree.header().sectionViewportPosition(RATE_COLUMN)
+        picked = menu.exec(self.tree.viewport().mapToGlobal(rect.bottomLeft() + QPoint(left, 0)))
+        if picked is None:
+            return
+        self.manager.set_rate(name, picked.data())
+        was_updating, self._updating = self._updating, True
+        item.setText(RATE_COLUMN, self._rate_text(name))
+        self._updating = was_updating
 
     def _within_limits_or_meant(self, name: str, text: str) -> bool:
         """Whether to go ahead with a write: it is inside the limits, or was agreed to.

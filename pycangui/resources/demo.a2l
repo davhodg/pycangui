@@ -51,6 +51,18 @@ ASAP2_VERSION 1 60
     /end PGM
     /begin CHECKSUM XCP_CRC_32 MAX_BLOCK_SIZE 0x100
     /end CHECKSUM
+    /* DAQ lists: dynamic, up to four, on two events -- name, short name,
+       channel, DAQ, most lists on it, cycle, unit (6 is a millisecond),
+       priority. The slave says the same when asked; a measurement's own
+       IF_DATA says which event it is measured on. */
+    /begin DAQ DYNAMIC 4 2 0 OPTIMISATION_TYPE_DEFAULT ADDRESS_EXTENSION_FREE
+        IDENTIFICATION_FIELD_TYPE_ABSOLUTE GRANULARITY_ODT_ENTRY_SIZE_DAQ_BYTE 7
+        NO_OVERLOAD_INDICATION
+        /begin EVENT "10 ms" "10ms" 0 DAQ 255 10 6 0
+        /end EVENT
+        /begin EVENT "100 ms" "100ms" 1 DAQ 255 100 6 0
+        /end EVENT
+    /end DAQ
 /end IF_DATA
 
 /* The CCP slave's checksum: procedure 2 is XCP's ADD_12, a 16-bit sum of the
@@ -66,6 +78,13 @@ ASAP2_VERSION 1 60
     /end DEFINED_PAGES
     /begin DEFINED_PAGES 2 "reference page" 0 0x3000 0x1000 ROM
     /end DEFINED_PAGES
+    /* DAQ: the slave's event channels, which CCP cannot ask it for -- name,
+       short name, channel, unit (3 is a millisecond) and how many of them.
+       Its lists it is asked for. */
+    /begin RASTER "10 ms" "10ms" 1 3 10
+    /end RASTER
+    /begin RASTER "100 ms" "100ms" 2 3 100
+    /end RASTER
 /end IF_DATA
 
 /begin COMPU_METHOD rpm_conv "engine speed"
@@ -85,11 +104,24 @@ ASAP2_VERSION 1 60
 /begin MEASUREMENT EngineSpeed "Engine speed"
     UWORD rpm_conv 0 0 0 8000
     ECU_ADDRESS 0x1000
+    /* Fast-changing: on the 10 ms event. */
+    /begin IF_DATA XCP
+        /begin DAQ_EVENT VARIABLE
+            /begin DEFAULT_EVENT_LIST EVENT 0
+            /end DEFAULT_EVENT_LIST
+        /end DAQ_EVENT
+    /end IF_DATA
 /end MEASUREMENT
 
 /begin MEASUREMENT BatteryVoltage "Battery voltage"
     UWORD volt_conv 0 0 0 1600
     ECU_ADDRESS 0x1002
+    /begin IF_DATA XCP
+        /begin DAQ_EVENT VARIABLE
+            /begin DEFAULT_EVENT_LIST EVENT 1
+            /end DEFAULT_EVENT_LIST
+        /end DAQ_EVENT
+    /end IF_DATA
 /end MEASUREMENT
 
 /begin MEASUREMENT CoolantTemp "Coolant temperature"
@@ -98,6 +130,12 @@ ASAP2_VERSION 1 60
     /* No conversion, so no unit from one: the measurement gives its own. */
     PHYS_UNIT "degC"
     FORMAT "%4.0"
+    /begin IF_DATA XCP
+        /begin DAQ_EVENT VARIABLE
+            /begin DEFAULT_EVENT_LIST EVENT 1
+            /end DEFAULT_EVENT_LIST
+        /end DAQ_EVENT
+    /end IF_DATA
 /end MEASUREMENT
 
 /begin CHARACTERISTIC SpeedLimit "Maximum engine speed"

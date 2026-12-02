@@ -45,9 +45,30 @@ CMD_PROGRAM_6 = 0x22
 CMD_GET_ACTIVE_CAL_PAGE = 0x09
 CMD_SELECT_CAL_PAGE = 0x11
 CMD_MOVE = 0x19
+CMD_GET_DAQ_SIZE = 0x14
+CMD_SET_DAQ_PTR = 0x15
+CMD_WRITE_DAQ = 0x16
+CMD_START_STOP = 0x06
+CMD_START_STOP_ALL = 0x08
+
+#: START_STOP's modes, and START_STOP_ALL's stop and start.
+DAQ_STOP = 0
+DAQ_START = 1
+DAQ_PREPARE = 2
+#: The highest PID a DAQ packet has: 0xFE is an event message, 0xFF an answer.
+LAST_DTO_PID = 0xFD
+#: What one DAQ packet holds after its PID; an element is at least a byte,
+#: so this is the most elements in one too.
+DTO_BYTES = 7
+#: The sizes WRITE_DAQ takes are a byte, a word and a long, and no larger.
+MOST_PER_ELEMENT = 4
+#: The most lists asked about on connecting.
+MOST_DAQ_LISTS = 32
 
 #: Every answer starts with this: a command return message.
 PID_RETURN = 0xFF
+#: An event message: the slave reporting something nobody asked about.
+PID_EVENT = 0xFE
 #: A return code of zero is "did it"; anything else is a complaint.
 ACKNOWLEDGE = 0x00
 

@@ -47,6 +47,7 @@ from itertools import pairwise, product
 from pathlib import Path
 
 from pycangui.xcp import DATATYPES, CalPage, layouts
+from pycangui.xcp.daq import EVENT_TIME_UNITS, Event
 from pycangui.xcp.formula import FormulaError, compile_formula
 
 #: Comments, quoted strings, and everything else up to the next space. A string
@@ -421,6 +422,11 @@ class Parameter:
     phys_unit: str = ""
     #: For text (ASCII): how many bytes it has.
     length: int = 0
+    #: The DAQ events its IF_DATA XCP names, first the one to use; and
+    #: whether it may be measured on those only (FIXED_EVENT_LIST) rather
+    #: than on any (DEFAULT_EVENT_LIST).
+    daq_events: tuple[int, ...] = ()
+    daq_fixed: bool = False
 
     @property
     def readable(self) -> bool:
@@ -594,6 +600,11 @@ class A2l:
         #: Calibration pages, by "XCP" or "CCP": XCP's SEGMENT and PAGE blocks
         #: in a MEMORY_SEGMENT, CCP's DEFINED_PAGES.
         self.pages: dict[str, list[CalPage]] = {}
+        #: The DAQ events an XCP IF_DATA's DAQ block describes.
+        self.daq_events: list[Event] = []
+        #: The DAQ events of CCP's IF_DATA: its RASTERs. A CCP slave cannot
+        #: be asked for them, so without these it has none.
+        self.ccp_events: list[Event] = []
         #: MOD_PAR's EPK: the software version this file was made for, and
         #: where in the slave's memory the slave keeps its own, to compare.
         self.epk: str | None = None
@@ -923,6 +934,10 @@ class A2l:
             self.timeouts = _timeouts(module)
         for protocol, info in _checksums(module).items():
             self.checksums.setdefault(protocol, info)
+        if not self.daq_events:
+            self.daq_events = _daq_events(module)
+        if not self.ccp_events:
+            self.ccp_events = _ccp_events(module)
         self.memory_segments += _memory_segments(module)
         self.sectors += _sectors(module)
         for protocol, pages in (("XCP", _xcp_pages(module)), ("CCP", _ccp_pages(module))):
@@ -1234,6 +1249,19 @@ class A2l:
             parameter.own_decimals = _decimals(shown[0])
         if unit := block.after("PHYS_UNIT"):
             parameter.phys_unit = _plain(unit[0])
+        for listed in _all(block, "DAQ_EVENT"):
+            for kind in ("FIXED_EVENT_LIST", "DEFAULT_EVENT_LIST"):
+                events = [
+                    number
+                    for found in _all(listed, kind)
+                    for at, word in enumerate(found.fields())
+                    if word == "EVENT"
+                    and at + 1 < len(found.fields())
+                    and (number := _integer(found.fields()[at + 1])) is not None
+                ]
+                if events and not parameter.daq_events:
+                    parameter.daq_events = tuple(events)
+                    parameter.daq_fixed = kind == "FIXED_EVENT_LIST"
 
 
 # --- the blocks this reader knows ------------------------------------------------------------
@@ -1585,6 +1613,47 @@ def _sectors(module: _Block) -> list[Area]:
             continue
         address, size, clear, program = numbers
         found.append(Area(str(words[0]), address, size, clear, program, source="SECTOR"))
+    return found
+
+
+def _daq_events(module: _Block) -> list[Event]:
+    """An XCP DAQ block's EVENTs: ``"name" "short name" channel DAQ max_lists
+    cycle unit priority``. The cycle is in the unit's steps, as XCP numbers
+    them: 6 is a millisecond. A cycle of 0 is an event with no fixed rate."""
+    found = []
+    for daq in _all(module, "DAQ"):
+        for block in daq.blocks("EVENT"):
+            fields = block.fields()
+            if len(fields) < 8:
+                continue
+            channel, cycle, unit = (_integer(w) for w in (fields[2], fields[5], fields[6]))
+            if channel is None:
+                continue
+            scale = EVENT_TIME_UNITS.get(unit or 0, 0.0)
+            priority = _integer(fields[7]) or 0
+            name = _plain(fields[0]) or _plain(fields[1])
+            found.append(Event(channel, name, (cycle or 0) * scale, priority))
+    return found
+
+
+#: CCP's time units, the CSE codes its RASTERs give a rate in: 3 is a millisecond.
+CSE_UNITS = {0: 1e-6, 1: 1e-5, 2: 1e-4, 3: 1e-3, 4: 1e-2, 5: 1e-1, 6: 1.0, 7: 10.0, 8: 60.0}
+
+
+def _ccp_events(module: _Block) -> list[Event]:
+    """CCP's RASTERs: ``"name" "short name" channel unit rate``, the rate in
+    steps of the unit, a CSE code. A unit that is not a time -- an angle, a
+    count of something -- is an event with no fixed rate."""
+    found = []
+    for block in _all(module, "RASTER"):
+        fields = block.fields()
+        if len(fields) < 5:
+            continue
+        channel, unit, rate = (_integer(w) for w in fields[2:5])
+        if channel is None:
+            continue
+        period = (rate or 0) * CSE_UNITS.get(unit if unit is not None else -1, 0.0)
+        found.append(Event(channel, _plain(fields[0]) or _plain(fields[1]), period))
     return found
 
 

@@ -64,6 +64,7 @@ from pycangui.xcp import (
     PID_ERR,
     PID_EV,
     PID_RES,
+    RESOURCE_DAQ,
     RESOURCE_PGM,
     CalPage,
     ConnectInfo,
@@ -318,6 +319,13 @@ class XcpEngine(ABC):
     #: Called with each DTO packet the slave sends, and when it arrived on the
     #: shared clock, on the thread that reads the bus: see ``AnswerTap``.
     on_daq = None
+    #: The highest PID a DAQ packet can have: above it, an answer or an event.
+    last_dto_pid = daq.LAST_DTO_PID
+
+    def offers_daq(self, info: ConnectInfo) -> bool:
+        """Whether to ask the slave about DAQ lists on connecting: XCP's
+        CONNECT says, among the resources."""
+        return bool(info.resources & RESOURCE_DAQ)
 
     def daq_processor(self) -> daq.Processor:
         """What kind of DAQ the slave has: static or dynamic, its lists,
@@ -390,7 +398,7 @@ class AnswerTap(can.Listener):
             and bool(msg.is_extended_id) == engine.extended
         ):
             data = bytes(msg.data)
-            if data and data[0] <= daq.LAST_DTO_PID:
+            if data and data[0] <= getattr(engine, "last_dto_pid", daq.LAST_DTO_PID):
                 if (on_daq := getattr(engine, "on_daq", None)) is not None:
                     on_daq(data, self._bus.now())
                 return

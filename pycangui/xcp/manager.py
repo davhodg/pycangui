@@ -2,6 +2,12 @@
 # SPDX-FileCopyrightText: 2026 davhodg
 """XCP pane logic: A2L handling, seed-and-key, read/write, measurement polling.
 
+A measurement ticked for the plot is measured one of two ways: polled, asked
+for over and over, or by DAQ, sent by the ECU itself on one of its events with
+its own timestamp. Which is ``rate``: an event, or None for polled. DAQ is
+used where the slave has it; what the lists cannot hold is polled instead,
+and the log says why.
+
 The protocol itself lives behind an :class:`~pycangui.xcp.engine.XcpEngine`
 chosen from the component registry, so a different implementation (a Rust or C
 library, or another transport) can be dropped in without touching this file or
@@ -35,6 +41,7 @@ from pycangui.xcp import (
     decode_value,
     encode_value,
 )
+from pycangui.xcp import daq as daqs
 from pycangui.xcp import transfer as plans
 from pycangui.xcp.a2l import MOST_AT_ONCE, A2l, Area, Parameter
 from pycangui.xcp.engine import DEFAULT_TIMEOUTS, UnsupportedError, XcpEngine, XcpError
@@ -44,6 +51,20 @@ from pycangui.xcp.engine import DEFAULT_TIMEOUTS, UnsupportedError, XcpEngine, X
 #: it. An engine calling into a Rust library would be "xcp-rust" beside
 #: "xcp-builtin".
 DEFAULT_COMPONENT = "xcp-builtin"
+
+#: Where each measurement's chosen rate is kept: its event, or None for polled.
+RATES_KEY = "xcp.rates"
+#: How long after a change of what is measured the DAQ lists are set up
+#: again: ticking several in a row sets them up once, not once for each.
+REBUILD_AFTER_MS = 300
+#: How often a value measured by DAQ is shown in the pane, in seconds. Every
+#: one goes to the signal hub; the pane has no use for a hundred a second.
+SHOW_EVERY = 0.1
+#: How far the ECU's clock may run slow of pycangui's, as a share: the
+#: offset between them is let rise by this much of the time gone by.
+CLOCK_DRIFT = 1e-4
+#: A jump this large, in seconds, is the ECU starting its clock again.
+CLOCK_RESET = 0.5
 
 #: How a file is written to the slave: PROGRAM, for flash, or DOWNLOAD, for
 #: memory that is written like RAM.
@@ -99,6 +120,11 @@ class XcpManager(QObject):
     #: The calibration pages, as last read: every page, and each segment's
     #: (ECU's page, master's page) by segment number. Empty for none known.
     paged = Signal(object, object)
+    #: The DAQ events measurements can be put on, as a list of daq.Event;
+    #: empty when the slave has no DAQ, or is not connected.
+    events_known = Signal(object)
+    #: From the worker: the DAQ lists should be set up again.
+    _daq_wanted = Signal()
 
     def __init__(self, bus: BusManager, hooks: Hooks, signals: SignalHub, ctx: Context) -> None:
         super().__init__()
@@ -126,6 +152,26 @@ class XcpManager(QObject):
         #: The calibration pages, and which each segment is on: see ``paged``.
         self.pages: list[CalPage] = []
         self.active: dict[int, tuple[int | None, int | None]] = {}
+        # --- DAQ ---
+        #: What the slave said of its DAQ, or None where it has none.
+        self._processor: daqs.Processor | None = None
+        self._static_lists: list[daqs.StaticList] | None = None
+        #: The events the slave described, and those the A2L does.
+        self._slave_events: list[daqs.Event] = []
+        #: Each measurement's chosen event, or None for polled, by name.
+        saved = ctx.settings.get(RATES_KEY, {})
+        self._rates: dict[str, int | None] = dict(saved) if isinstance(saved, dict) else {}
+        #: What the running lists hold, and how to read their packets.
+        self._decoder: daqs.Decoder | None = None
+        self._daq_names: set[str] = set()
+        self._daq_params: dict[str, Parameter] = {}
+        self._daq_key: tuple | None = None
+        #: Each list's offset from the ECU's clock to pycangui's, and when it was.
+        self._clock: dict[int, tuple[float, float]] = {}
+        self._shown_at: dict[str, float] = {}
+        self._daq_timer = QTimer(self, singleShot=True, interval=REBUILD_AFTER_MS)
+        self._daq_timer.timeout.connect(self._rebuild_daq)
+        self._daq_wanted.connect(self._daq_timer.start)
         if (pause := getattr(ctx, "pause", None)) is not None:
             self._paused = pause.paused
             pause.changed.connect(self.set_paused)
@@ -176,6 +222,11 @@ class XcpManager(QObject):
             self.result.emit(f"Calibration engine {self.component_name!r} failed: {exc}")
         self._apply_padding()
         self._apply_pages()
+        if self.engine is not None:
+            try:
+                self.engine.on_daq = self._on_daq
+            except AttributeError:
+                pass  # an engine of your own with no DAQ
 
     def _apply_pages(self) -> None:
         """The A2L's calibration pages for this engine's protocol, given to it:
@@ -187,6 +238,9 @@ class XcpManager(QObject):
             self.engine.known_pages = tuple(pages)
         except AttributeError:
             pass  # an engine of your own that keeps no such thing
+        if hasattr(self.engine, "known_events"):
+            # CCP's events: only the A2L knows them.
+            self.engine.known_events = tuple(self._a2l_events())
 
     def _apply_padding(self) -> None:
         """What the A2L says about talking to the slave, given to the engine:
@@ -231,6 +285,8 @@ class XcpManager(QObject):
 
     def shutdown(self) -> None:
         self._poll_timer.stop()
+        self._daq_timer.stop()
+        self._decoder = None
         self._jobs.put(None)
         self._worker.join(2.0)
         if self.engine is not None:
@@ -272,6 +328,8 @@ class XcpManager(QObject):
                     said += f"; {self._read_pages()}"
                 except (XcpError, TimeoutError, UnsupportedError) as exc:
                     said += f"; pages not read: {exc or type(exc).__name__}"
+            if self.engine.offers_daq(info):
+                said += f"; {self._learn_daq()}"
             return f"{said}; {epk}" if epk else said
 
         self._submit("CONNECT", fn)
@@ -296,6 +354,14 @@ class XcpManager(QObject):
             self._polled.clear()
             self.pages, self.active = [], {}
             self.paged.emit([], {})
+            # A slave stops its lists on DISCONNECT, and one gone stops anyway.
+            self._decoder = None
+            self._daq_names = set()
+            self._daq_key = None
+            self._processor = None
+            self._static_lists = None
+            self._slave_events = []
+            self.events_known.emit([])
         self.connected.emit(on)
 
     @property
@@ -475,6 +541,7 @@ class XcpManager(QObject):
             self._poll_timer.stop()
         self._apply_pages()
         self.a2l_loaded.emit(len(self.a2l.parameters))
+        self._events_changed()
         where = workspace_files.shown(path, self._ctx.workspace_dir)
         self.result.emit(
             f"A2L loaded: {where} ({len(self.a2l.measurements())} measurements, "
@@ -515,6 +582,15 @@ class XcpManager(QObject):
         self._apply_padding()
         self._apply_pages()
         self.a2l_loaded.emit(0)
+        self._events_changed()
+
+    def _events_changed(self) -> None:
+        """The A2L's events may differ from the last one's: said, and the
+        lists set up again for them."""
+        if self._processor is not None:
+            self.events_known.emit(self.events)
+            self._daq_key = None
+            self._daq_timer.start()
 
     # --- read / write ------------------------------------------------------------------
     def _big_endian(self, param: Parameter) -> bool:
@@ -537,7 +613,10 @@ class XcpManager(QObject):
         return decode_value(data, param.datatype, self._big_endian(param))
 
     def _read_value(self, param: Parameter) -> float:
-        raw = self._read_raw(param)
+        return self._phys(param, self._read_raw(param))
+
+    def _phys(self, param: Parameter, raw: float) -> float:
+        """A stored value as the A2L says to show it: masked, then converted."""
         if (mask := _mask(param)) is not None:
             raw = (int(raw) & mask) >> _shift(mask)
         if param.conversion is None:
@@ -831,6 +910,8 @@ class XcpManager(QObject):
             self._polled.pop(name, None)
             if not self._polled:
                 self._poll_timer.stop()
+        if self._processor is not None:
+            self._daq_timer.start()
 
     def set_paused(self, on: bool) -> None:
         """Hold measurement polling back, or let it go on: see core/pause.py.
@@ -839,6 +920,8 @@ class XcpManager(QObject):
         still goes out.
         """
         self._paused = on
+        if self._processor is not None:
+            self._daq_timer.start()  # the ECU's sending is pycangui's doing too
 
     @property
     def paused(self) -> bool:
@@ -848,6 +931,8 @@ class XcpManager(QObject):
         if not self._connected or not self._polled or self._paused or self._busy:
             return
         for name, param in list(self._polled.items()):
+            if name in self._daq_names:
+                continue  # the ECU sends it
 
             def fn(p=param, n=name) -> str:
                 phys = self._read_value(p)
@@ -858,6 +943,173 @@ class XcpManager(QObject):
                 return ""
 
             self._submit(f"poll {name}", fn)
+
+    # --- DAQ lists ----------------------------------------------------------------------------
+    @property
+    def events(self) -> list[daqs.Event]:
+        """The events measurements can be put on: the A2L's where it lists
+        them, the slave's otherwise; none for a slave without DAQ."""
+        if self._processor is None:
+            return []
+        return self._a2l_events() or list(self._slave_events)
+
+    def _a2l_events(self) -> list[daqs.Event]:
+        """The A2L's events for this protocol: XCP's DAQ block, CCP's RASTERs."""
+        if self.a2l is None:
+            return []
+        return list(self.a2l.daq_events if self.protocol == "XCP" else self.a2l.ccp_events)
+
+    def _a2l_choice(self, param) -> tuple[tuple[int, ...], bool]:
+        """A measurement's events from the A2L, and whether they are the only
+        ones allowed. XCP's numbering: CCP's A2L ties no measurement to one."""
+        if param is None or not self.protocol == "XCP":
+            return (), False
+        return param.daq_events, param.daq_fixed
+
+    def events_for(self, name: str) -> list[daqs.Event]:
+        """The events this one may be put on: all of them, or the A2L's fixed list."""
+        param = self.a2l.find(name) if self.a2l else None
+        events = self.events
+        own, fixed = self._a2l_choice(param)
+        if fixed:
+            return [e for e in events if e.channel in own]
+        return events
+
+    def rate(self, name: str) -> int | None:
+        """Which event a measurement is measured on, or None for polled.
+
+        What was chosen for it, if that is still one of the events; then the
+        first of the A2L's events for it; then the fastest event there is.
+        """
+        allowed = {e.channel for e in self.events_for(name)}
+        if not allowed:
+            return None
+        if name in self._rates:
+            chosen = self._rates[name]
+            if chosen is None or chosen in allowed:
+                return chosen
+        param = self.a2l.find(name) if self.a2l else None
+        for channel in self._a2l_choice(param)[0]:
+            if channel in allowed:
+                return channel
+        timed = [e for e in self.events_for(name) if e.period > 0]
+        fastest = min(timed, key=lambda e: e.period) if timed else self.events_for(name)[0]
+        return fastest.channel
+
+    def set_rate(self, name: str, event: int | None) -> None:
+        """Measure on ``event``, or polled for None; kept for next time."""
+        self._rates[name] = event
+        self._ctx.settings.set(RATES_KEY, dict(self._rates))
+        if self._processor is not None:
+            self._daq_timer.start()
+
+    def measured_by_daq(self, name: str) -> bool:
+        """Whether the ECU is sending this one now, rather than it being polled."""
+        return name in self._daq_names
+
+    def _learn_daq(self) -> str:
+        """Ask the slave what DAQ it has, on connecting: on the worker."""
+        try:
+            processor = self.engine.daq_processor()
+            static = None if processor.dynamic else self.engine.daq_lists(processor)
+            events = self.engine.daq_events(processor)
+        except (XcpError, TimeoutError, UnsupportedError, daqs.DaqError) as exc:
+            return f"DAQ not available: {exc or type(exc).__name__}"
+        self._processor, self._static_lists, self._slave_events = processor, static, events
+        self.events_known.emit(self.events)
+        self._daq_wanted.emit()
+        kind = "dynamic" if processor.dynamic else f"static, {processor.max_daq} lists"
+        return f"DAQ {kind}, {len(self.events)} events"
+
+    def _rebuild_daq(self) -> None:
+        """Set the lists up for what is ticked and on an event, or stop them
+        when nothing is. Asked for a little after each change."""
+        if self._processor is None or not self._connected:
+            return
+        wanted = {}
+        if not self._paused:
+            for name, param in self._polled.items():
+                if (event := self.rate(name)) is not None:
+                    wanted[name] = (param, event)
+        key = tuple(sorted((name, event) for name, (_p, event) in wanted.items()))
+        if key == self._daq_key:
+            return
+        self._daq_key = key
+        processor, static = self._processor, self._static_lists
+        if not wanted:
+
+            def stop() -> str:
+                was = bool(self._daq_names)
+                self._decoder, self._daq_names = None, set()
+                self.engine.daq_stop()
+                return "DAQ stopped" if was else ""
+
+            self._submit("DAQ", stop)
+            return
+        measured = [
+            daqs.Measured(name, p.address, DATATYPES[p.datatype][1], event, p.extension)
+            for name, (p, event) in wanted.items()
+        ]
+        plan = daqs.plan(measured, processor, self.info.max_dto, static_lists=static)
+        params = {name: p for name, (p, _event) in wanted.items()}
+
+        def start() -> str:
+            self._decoder = None  # the old lists' packets are not this plan's
+            try:
+                first = self.engine.daq_start(plan, processor)
+            except Exception:
+                self._daq_key, self._daq_names = None, set()
+                raise
+            self._daq_params = params
+            self._clock = {}
+            self._daq_names = {key for d in plan.lists for o in d.odts for key, *_ in o.slots}
+            self._decoder = daqs.Decoder(plan, processor, self.info.big_endian, first)
+            for name in self._daq_names:
+                if params[name].choices:
+                    self._signals.set_choices(f"XCP/{name}", params[name].choices)
+            names = {e.channel: e.shown for e in self.events}
+            on = ", ".join(sorted({names.get(d.event, f"event {d.event}") for d in plan.lists}))
+            said = f"DAQ: {len(self._daq_names)} measured by the ECU, on {on}"
+            for name, why in plan.refused:
+                said += f"; {name} polled instead: {why}"
+            return said
+
+        self._submit("DAQ", start)
+
+    def _on_daq(self, data: bytes, at: float) -> None:
+        """One DAQ packet, on the thread that reads the bus: its values to the
+        signal hub, at the ECU's time put onto pycangui's clock."""
+        decoder = self._decoder
+        if decoder is None:
+            return
+        sample = decoder.decode(data)
+        if sample is None:
+            return
+        when = at
+        if sample.time is not None:
+            # The packet arrives some time after the ECU stamped it, never
+            # before: the least gap seen is the nearest to the truth. Let rise
+            # a little with time, for an ECU clock running slow.
+            gap = at - sample.time
+            known = self._clock.get(sample.daq)
+            if known is None or abs(gap - known[0]) > CLOCK_RESET:
+                offset = gap
+            else:
+                offset = min(gap, known[0] + (at - known[1]) * CLOCK_DRIFT)
+            self._clock[sample.daq] = (offset, at)
+            when = sample.time + offset
+        for name, raw in sample.values.items():
+            param = self._daq_params.get(name)
+            if param is None:
+                continue
+            try:
+                phys = self._phys(param, decode_value(raw, param.datatype, self._big_endian(param)))
+            except (ValueError, ZeroDivisionError, OverflowError):
+                continue
+            self._signals.push("XCP", name, when, phys, param.unit)
+            if when - self._shown_at.get(name, -SHOW_EVERY) >= SHOW_EVERY:
+                self._shown_at[name] = when
+                self.value.emit(name, phys)
 
     # --- transfers: the Transfer tab ------------------------------------------------------
     @property

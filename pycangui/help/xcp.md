@@ -124,6 +124,38 @@ The parameters are on the **Parameters** tab. Flashing, reading memory out
 and checksums are on the **Transfer** tab, and calibration pages on the
 **Pages** tab, both described below.
 
+## DAQ lists: measured by the ECU
+
+A slave with DAQ lists can send a measurement itself, every time one of its
+events happens -- every 10 ms, say -- with its own timestamp, instead of
+being asked for it ten times a second. When the slave has them, connecting says
+so in the output, with how many events it has, and the **Rate** column appears
+beside *Plot*. Click a row's rate to choose *polled* or one of the events; the
+choice is kept for next time. Until one is chosen, a measurement is on the
+event its A2L gives it (`DAQ_EVENT` in its `IF_DATA XCP`), otherwise on the
+fastest. The events are named as the A2L's `DAQ` block names them, or as the
+slave does where the A2L has none; a measurement the A2L ties to a
+`FIXED_EVENT_LIST` can be put only on those.
+
+Nothing has to be started: the lists are made, or on a slave with fixed
+(static) lists cleared and filled, whenever what is ticked or its rate
+changes, and started together. What the lists cannot hold -- too many values,
+a value bigger than an entry, an event with no list left -- is polled instead,
+and the output says which and why. The ECU's timestamps are put on pycangui's
+clock, so its values line up with everything else in **Signals and Plot**,
+and pausing stops the lists until the pause ends. Disconnecting stops them
+too.
+
+CCP has DAQ lists too, and they are always the slave's own: connecting asks
+how many it has (GET_DAQ_SIZE, list by list), and they are filled and started
+the same way. A CCP slave cannot be asked what its events are, so they are
+the A2L's `RASTER`s in its `IF_DATA ASAP1B_CCP` -- without them there is
+nothing to choose, and everything is polled. A CCP packet carries no
+timestamp, so its values are timed by when they arrive. A slave without
+START_STOP_ALL has its lists started and stopped one at a time.
+
+Not yet: the slave's predefined lists, prescalers, and stimulation (STIM).
+
 ## Transfer: flashing, uploading and checksums
 
 The **Transfer** tab is the [UDS](uds.md) pane's firmware transfer for a slave

@@ -495,7 +495,8 @@ class Decoder:
 
     def decode(self, packet: bytes) -> Sample | None:
         """The values in one packet, or None for one that is not this plan's."""
-        if not packet or packet[0] > LAST_DTO_PID or len(packet) < self._processor.id_size:
+        # Which PIDs are packets is the engine's to say: CCP's go up to 0xFD.
+        if not packet or len(packet) < self._processor.id_size:
             return None
         found = self._which(packet)
         if found is None:

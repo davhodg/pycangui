@@ -29,6 +29,14 @@ from, GET_ACTIVE_CAL_PAGE says which that is, and MOVE copies from MTA 0 to
 MTA 1 -- the reference over the working page, to start again. DNLOAD_6 and
 PROGRAM_6 write six bytes a frame rather than five.
 
+It has three DAQ lists of its own, as a CCP slave does, on two event
+channels: 1 every 10 ms and 2 every 100 ms, which resources/demo.a2l's
+RASTERs name, since CCP has no way to ask. GET_DAQ_SIZE says how many ODTs
+a list has and its first PID, and clears it; SET_DAQ_PTR and WRITE_DAQ fill
+it in an element at a time; START_STOP prepares it on an event, and
+START_STOP_ALL starts every prepared list at once. Each ODT goes out as its
+PID and up to seven bytes, with no timestamp: CCP has none.
+
 To make it yours: change the identifiers and the station address, point
 pycangui at your A2L, and lay the memory out where that A2L says.
 """
@@ -43,7 +51,8 @@ DESCRIPTION = (
     "A calibratable memory with flash and two calibration pages, over CCP: "
     "upload, unlock, download, program."
 )
-RATE_HZ = 20
+#: A hundred times a second, so the 10 ms event has a tick to happen on.
+RATE_HZ = 100
 
 #: CCP fixes no identifiers either, so these are pycangui's own, and chosen
 #: not to collide with the XCP slave's so both can run at once.
@@ -70,6 +79,19 @@ SELECT_CAL_PAGE = 0x11
 MOVE = 0x19
 PROGRAM_6 = 0x22
 DNLOAD_6 = 0x23
+START_STOP = 0x06
+START_STOP_ALL = 0x08
+GET_DAQ_SIZE = 0x14
+SET_DAQ_PTR = 0x15
+WRITE_DAQ = 0x16
+
+#: The DAQ lists, each its number of ODTs; their PIDs follow on from each
+#: other's, from 0.
+DAQ_LISTS = (4, 4, 2)
+#: The event channels, each every how many polls: 10 ms and 100 ms.
+EVENTS = {1: 1, 2: 10}
+#: What one packet carries after its PID.
+ODT_BYTES = 7
 
 #: Resources, as CCP numbers them: calibration and programming.
 RESOURCE_CAL = 0x01
@@ -165,13 +187,48 @@ def start(node, *, ctx):
     node.state.asked = 0  # the resource the last seed was for
     node.state.mta = 0
     node.state.polls = 0
+    _clear_daq(node)
+
+
+def _clear_daq(node) -> None:
+    """Every list empty and stopped, as on power-up."""
+    node.state.daq = {number: _empty_list(number) for number in range(len(DAQ_LISTS))}
+    node.state.daq_ptr = None
+
+
+def _empty_list(number: int) -> dict:
+    return {
+        "odts": [[None] * ODT_BYTES for _ in range(DAQ_LISTS[number])],
+        "first_pid": sum(DAQ_LISTS[:number]),
+        "event": None,
+        "last": 0,
+        "prepared": False,
+        "running": False,
+    }
 
 
 def poll(node, *, ctx):
     """Move the measurements, so there is something that changes to read."""
     node.state.polls += 1
-    rpm = 800 + 3000 * (1 + math.sin(node.state.polls / 40)) / 2
+    rpm = 800 + 3000 * (1 + math.sin(node.state.polls / 200)) / 2
     struct.pack_into(f"{ORDER}H", node.state.memory, ENGINE_SPEED, int(rpm))
+    _send_daq(node)
+
+
+def _send_daq(node) -> None:
+    """Each running list whose event has come round sends its ODTs up to the
+    last one asked for: the PID, then the elements' bytes one after another."""
+    for number in sorted(node.state.daq):
+        daq = node.state.daq[number]
+        if not daq["running"] or node.state.polls % EVENTS[daq["event"]]:
+            continue
+        for index in range(daq["last"] + 1):
+            packet = bytearray([daq["first_pid"] + index])
+            for element in daq["odts"][index]:
+                if element is not None:
+                    address, size = element
+                    packet += node.state.memory[address : address + size]
+            node.send(RESPONSE_ID, bytes(packet))
 
 
 def on_frame(node, frame, *, ctx):
@@ -209,6 +266,8 @@ def _handle(node, data: bytes) -> bytes | None:
         # keeps the unlock, which is what a master reconnecting expects.
         if body and body[0]:
             node.state.unlocked = 0
+        for daq in node.state.daq.values():
+            daq["running"] = daq["prepared"] = False
         node.state.connected = False
         return _answer(ACKNOWLEDGE, counter)
 
@@ -290,7 +349,62 @@ def _handle(node, data: bytes) -> bytes | None:
     if command in (CLEAR_MEMORY, PROGRAM, PROGRAM_6):
         return _flash(node, command, counter, body)
 
+    if command in (GET_DAQ_SIZE, SET_DAQ_PTR, WRITE_DAQ, START_STOP, START_STOP_ALL):
+        return _daq(node, command, counter, body)
+
     return _answer(ERR_UNKNOWN, counter)
+
+
+def _daq(node, command: int, counter: int, body: bytes) -> bytes:
+    """The DAQ commands: a list sized and cleared, filled, prepared, started."""
+    if command == START_STOP_ALL:
+        for daq in node.state.daq.values():
+            # Start every prepared list, or stop every one.
+            daq["running"] = bool(body[0]) and daq["prepared"]
+            daq["prepared"] = daq["prepared"] and not body[0]
+        return _answer(ACKNOWLEDGE, counter)
+
+    if command == WRITE_DAQ:
+        if node.state.daq_ptr is None:
+            return _answer(ERR_SYNTAX, counter)
+        number, odt, element = node.state.daq_ptr
+        size, address = body[0], struct.unpack(">I", body[2:6])[0]
+        if size not in (1, 2, 4) or address + size > len(node.state.memory):
+            return _answer(ERR_OUT_OF_RANGE, counter)
+        elements = node.state.daq[number]["odts"][odt]
+        elements[element] = (address, size)
+        if sum(e[1] for e in elements if e is not None) > ODT_BYTES:
+            elements[element] = None
+            return _answer(ERR_OUT_OF_RANGE, counter)  # more than a packet holds
+        return _answer(ACKNOWLEDGE, counter)
+
+    number = body[0] if command != START_STOP else body[1]
+    if number not in node.state.daq:
+        if command == GET_DAQ_SIZE:
+            return _answer(ACKNOWLEDGE, counter, bytes([0, 0]))  # no such list
+        return _answer(ERR_OUT_OF_RANGE, counter)
+    daq = node.state.daq[number]
+
+    if command == GET_DAQ_SIZE:
+        node.state.daq[number] = daq = _empty_list(number)  # cleared and stopped
+        return _answer(ACKNOWLEDGE, counter, bytes([len(daq["odts"]), daq["first_pid"]]))
+
+    if command == SET_DAQ_PTR:
+        odt, element = body[1], body[2]
+        if odt >= len(daq["odts"]) or element >= ODT_BYTES:
+            return _answer(ERR_OUT_OF_RANGE, counter)
+        node.state.daq_ptr = (number, odt, element)
+        return _answer(ACKNOWLEDGE, counter)
+
+    # START_STOP: mode, list, last ODT, event channel, prescaler.
+    mode, last, event = body[0], body[2], body[3]
+    if mode == 0:
+        daq["running"] = daq["prepared"] = False
+        return _answer(ACKNOWLEDGE, counter)
+    if last >= len(daq["odts"]) or event not in EVENTS:
+        return _answer(ERR_OUT_OF_RANGE, counter)
+    daq.update(last=last, event=event, prepared=mode == 2, running=mode == 1)
+    return _answer(ACKNOWLEDGE, counter)
 
 
 def _read_only(at: int, size: int) -> bool:

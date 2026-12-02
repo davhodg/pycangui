@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import queue
 import struct
+import time
 
 from pycangui.ccp import (
     ACKNOWLEDGE,
@@ -27,18 +28,31 @@ from pycangui.ccp import (
     CMD_DNLOAD,
     CMD_DNLOAD_6,
     CMD_GET_ACTIVE_CAL_PAGE,
+    CMD_GET_DAQ_SIZE,
     CMD_GET_SEED,
     CMD_MOVE,
     CMD_PROGRAM,
     CMD_PROGRAM_6,
     CMD_SELECT_CAL_PAGE,
+    CMD_SET_DAQ_PTR,
     CMD_SET_MTA,
     CMD_SHORT_UP,
+    CMD_START_STOP,
+    CMD_START_STOP_ALL,
     CMD_UNLOCK,
     CMD_UPLOAD,
+    CMD_WRITE_DAQ,
     COUNTER_WRAP,
+    DAQ_PREPARE,
+    DAQ_START,
+    DAQ_STOP,
+    DTO_BYTES,
+    LAST_DTO_PID,
+    MOST_DAQ_LISTS,
+    MOST_PER_ELEMENT,
     MOST_PER_FRAME,
     NOT_THERE,
+    PID_EVENT,
     PID_RETURN,
     RESOURCE_PGM,
     RETURN_CODES,
@@ -46,7 +60,7 @@ from pycangui.ccp import (
 )
 from pycangui.core.bus import BusManager, Frame
 from pycangui.core.components import register_component
-from pycangui.xcp import CalPage, ConnectInfo
+from pycangui.xcp import CalPage, ConnectInfo, daq
 from pycangui.xcp.engine import LONG_TIMEOUT, NO_ID, AnswerTap, UnsupportedError, XcpEngine
 
 
@@ -71,6 +85,8 @@ class CanCcpEngine(XcpEngine):
     pgm_resource = RESOURCE_PGM
     #: One active page, which the ECU uses and the master reads and writes.
     pages_apart = False
+    #: DAQ packets go up to 0xFD; 0xFE is an event message, 0xFF an answer.
+    last_dto_pid = LAST_DTO_PID
 
     def __init__(self, bus: BusManager, ctx=None) -> None:
         self._bus = bus
@@ -88,6 +104,15 @@ class CanCcpEngine(XcpEngine):
         #: Whether the slave has DNLOAD_6 and PROGRAM_6, by command: None
         #: until one is tried, False once refused, for the rest of the connection.
         self._six: dict[int, bool | None] = {}
+        #: The slave's DAQ lists, as GET_DAQ_SIZE described them on connecting.
+        self._daq_lists: list[daq.StaticList] = []
+        #: The DAQ events, which a CCP slave cannot be asked for: the A2L's
+        #: RASTERs, given to it by the manager.
+        self.known_events: tuple[daq.Event, ...] = ()
+        #: The lists started last, to stop one by one where the slave has no
+        #: START_STOP_ALL; and whether it has, None until tried.
+        self._running: list[int] = []
+        self._all: bool | None = None
         self._answers = AnswerTap(bus, self)
 
     # --- plumbing -----------------------------------------------------------
@@ -116,10 +141,14 @@ class CanCcpEngine(XcpEngine):
         self._counter = (self._counter + 1) % COUNTER_WRAP
         frame = bytes([code, self._counter]) + payload
         self._bus.send(self.cmd_id, frame.ljust(8, b"\x00"), extended=self.extended)
-        try:
-            data = self._responses.get(timeout=timeout)
-        except queue.Empty as exc:
-            raise TimeoutError from exc
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                data = self._responses.get(timeout=max(0.0, deadline - time.monotonic()))
+            except queue.Empty as exc:
+                raise TimeoutError from exc
+            if not data or data[0] != PID_EVENT:
+                break  # an event message is not the answer being waited for
         if len(data) < 3 or data[0] != PID_RETURN:
             raise CcpError(0x31)  # not a command return message at all
         if data[1] != ACKNOWLEDGE:
@@ -136,6 +165,7 @@ class CanCcpEngine(XcpEngine):
         # is protected is discovered by being refused.
         self.info = ConnectInfo(resources=0, big_endian=True, max_cto=8, max_dto=8)
         self._six = {}  # another slave, perhaps: tried afresh
+        self._daq_lists, self._running, self._all = [], [], None
         return self.info
 
     def disconnect(self) -> None:
@@ -253,6 +283,103 @@ class CanCcpEngine(XcpEngine):
         self._set_mta(end.address, end.extension, mta=1)
         size = min(start.size, end.size)
         self.command(CMD_MOVE, struct.pack(">I", size), timeout=LONG_TIMEOUT)
+
+    # --- DAQ lists ------------------------------------------------------------------
+    # A CCP slave's lists are its own, so static: GET_DAQ_SIZE says how many
+    # ODTs one has and its first PID, and clears it. An ODT holds seven bytes
+    # after its PID, in elements of one, two or four. No timestamps: a value
+    # is timed by when it arrives. Which event a list is on is said when it
+    # is started, and what the events are only the A2L knows.
+    def offers_daq(self, info: ConnectInfo) -> bool:
+        return True  # CONNECT says nothing of what the slave has: it is asked
+
+    def _dto_id(self) -> bytes:
+        """The identifier the packets are to come on, bit 31 set for 29 bits."""
+        return struct.pack(">I", self.res_id | (0x80000000 if self.extended else 0))
+
+    def _daq_size(self, number: int) -> tuple[int, int]:
+        """GET_DAQ_SIZE: a list's ODTs and first PID. It clears and stops it."""
+        answer = self.command(CMD_GET_DAQ_SIZE, bytes([number, 0]) + self._dto_id())
+        return answer[0], answer[1]
+
+    def daq_processor(self) -> daq.Processor:
+        lists = []
+        for number in range(MOST_DAQ_LISTS):
+            try:
+                size, _first = self._daq_size(number)
+            except CcpError as exc:
+                if not lists:
+                    raise UnsupportedError(str(exc)) from exc
+                break  # past the last list, for a slave that says so this way
+            if not size:
+                break  # no list by that number: the standard's way of saying so
+            lists.append(daq.StaticList(number, size, DTO_BYTES))
+        if not lists:
+            raise UnsupportedError("the slave has no DAQ lists")
+        self._daq_lists = lists
+        return daq.Processor(
+            dynamic=False,
+            max_daq=len(lists),
+            id_field=daq.ID_ABSOLUTE,
+            prescaler=True,
+            max_entry_size=MOST_PER_ELEMENT,
+        )
+
+    def daq_lists(self, processor: daq.Processor) -> list[daq.StaticList]:
+        return list(self._daq_lists)
+
+    def daq_events(self, processor: daq.Processor) -> list[daq.Event]:
+        return list(self.known_events)
+
+    def daq_start(self, plan: daq.Plan, processor: daq.Processor) -> dict[int, int]:
+        """Each list cleared and its first PID read, its elements written one
+        by one, then prepared on its event and all started together -- or
+        started one by one, where the slave has no START_STOP_ALL."""
+        self.daq_stop()
+        first_pids = {}
+        for each in plan.lists:
+            _size, first_pids[each.number] = self._daq_size(each.number)
+            for index, odt in enumerate(each.odts):
+                for element, entry in enumerate(odt.entries):
+                    # Set for every element: the standard does not say the
+                    # pointer moves on by itself.
+                    self.command(CMD_SET_DAQ_PTR, bytes([each.number, index, element]))
+                    where = bytes([entry.size, entry.extension & 0xFF])
+                    self.command(CMD_WRITE_DAQ, where + struct.pack(">I", entry.address))
+        together = self._all is not False
+        for each in plan.lists:
+            self._start_stop(DAQ_PREPARE if together else DAQ_START, each)
+        self._running = [each.number for each in plan.lists]
+        if plan.lists and together and not self._start_stop_all(DAQ_START):
+            for each in plan.lists:
+                self._start_stop(DAQ_START, each)
+        return first_pids
+
+    def _start_stop(self, mode: int, each: daq.DaqList) -> None:
+        """START_STOP: the list, its last ODT, its event, prescaler 1."""
+        last = max(len(each.odts) - 1, 0)
+        payload = bytes([mode, each.number, last, each.event & 0xFF]) + struct.pack(">H", 1)
+        self.command(CMD_START_STOP, payload)
+
+    def _start_stop_all(self, mode: int) -> bool:
+        """START_STOP_ALL, which is optional: False where the slave has none."""
+        if self._all is False:
+            return False
+        try:
+            self.command(CMD_START_STOP_ALL, bytes([mode]))
+        except CcpError as exc:
+            if exc.code not in NOT_THERE:
+                raise
+            self._all = False
+            return False
+        self._all = True
+        return True
+
+    def daq_stop(self) -> None:
+        if not self._start_stop_all(DAQ_STOP):
+            for number in self._running:
+                self.command(CMD_START_STOP, bytes([DAQ_STOP, number, 0, 0, 0, 1]))
+        self._running = []
 
     def _set_mta(self, address: int, extension: int = 0, mta: int = 0) -> None:
         """Point one of the slave's transfer addresses at somewhere: MTA 0, which
