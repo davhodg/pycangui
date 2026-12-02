@@ -1,0 +1,524 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 davhodg
+"""XCP DAQ lists, worked out and read without the bus.
+
+Polling asks for a measurement every time it wants one. A DAQ list is the
+other way round: the master says once which addresses it wants on which of
+the ECU's events, and from then on the ECU sends them itself, each time the
+event happens, with its own timestamp. A value that changes every millisecond
+is then seen every millisecond, and at the moment the ECU had it.
+
+A list is made of ODTs, each one packet's worth of entries: an address, an
+address extension and a size. A packet (a DTO) starts with an identification
+field saying which ODT it is, then, in the first ODT of a list where the ECU
+timestamps, the timestamp, then the entries' bytes one after another.
+
+Two kinds of slave, which differ only in how the lists come to be:
+
+- **dynamic**: the master makes them -- FREE_DAQ, ALLOC_DAQ, ALLOC_ODT,
+  ALLOC_ODT_ENTRY -- as many and as large as it needs;
+- **static**: the ECU has a fixed set, each with its own most ODTs and most
+  entries in one, and sometimes an event it is fixed to. The master clears
+  the ones it uses and fills their entries in.
+
+Either way the entries are then written the same way (SET_DAQ_PTR,
+WRITE_DAQ), and read back the same way. This module is that part: what goes
+in which list and ODT, from the slave's answers, and what a packet says. The
+engine sends the commands and the manager decides what is measured.
+
+A measurement is never split across ODTs. The ECU fills each ODT at the
+moment it sends it, so the halves of a value split in two could come from
+two different samples -- a wrong number that looks right. One larger than a
+single entry may take several entries in the same ODT, which is sent whole.
+"""
+
+from __future__ import annotations
+
+import struct
+from dataclasses import dataclass, field
+
+# Commands, from the ASAM XCP standard.
+CMD_CLEAR_DAQ_LIST = 0xE3
+CMD_SET_DAQ_PTR = 0xE2
+CMD_WRITE_DAQ = 0xE1
+CMD_SET_DAQ_LIST_MODE = 0xE0
+CMD_START_STOP_DAQ_LIST = 0xDE
+CMD_START_STOP_SYNCH = 0xDD
+CMD_GET_DAQ_CLOCK = 0xDC
+CMD_GET_DAQ_PROCESSOR_INFO = 0xDA
+CMD_GET_DAQ_RESOLUTION_INFO = 0xD9
+CMD_GET_DAQ_LIST_INFO = 0xD8
+CMD_GET_DAQ_EVENT_INFO = 0xD7
+CMD_FREE_DAQ = 0xD6
+CMD_ALLOC_DAQ = 0xD5
+CMD_ALLOC_ODT = 0xD4
+CMD_ALLOC_ODT_ENTRY = 0xD3
+
+#: The highest PID a DTO can have: from 0xFC up are the command layer's
+#: SERV, EV, ERR and RES.
+LAST_DTO_PID = 0xFB
+
+#: GET_DAQ_PROCESSOR_INFO's DAQ_PROPERTIES.
+PROPERTY_DYNAMIC = 0x01
+PROPERTY_PRESCALER = 0x02
+PROPERTY_TIMESTAMP = 0x10
+PROPERTY_PID_OFF = 0x20
+
+#: The identification field, DAQ_KEY_BYTE bits 6 and 7: which ODT a packet
+#: is, and in the last three which list too.
+ID_ABSOLUTE = 0  # one byte: the ODT's number among every list's
+ID_RELATIVE_BYTE = 1  # the ODT in its list, then the list in a byte
+ID_RELATIVE_WORD = 2  # the ODT, then the list in a word
+ID_RELATIVE_WORD_ALIGNED = 3  # the ODT, a fill byte, then the list in a word
+ID_SIZES = {ID_ABSOLUTE: 1, ID_RELATIVE_BYTE: 2, ID_RELATIVE_WORD: 3, ID_RELATIVE_WORD_ALIGNED: 4}
+
+#: SET_DAQ_LIST_MODE's mode bits.
+MODE_TIMESTAMP = 0x10
+
+#: START_STOP_DAQ_LIST's and START_STOP_SYNCH's modes.
+STOP = 0
+START = 1
+SELECT = 2
+SYNCH_STOP_ALL = 0
+SYNCH_START_SELECTED = 1
+SYNCH_STOP_SELECTED = 2
+
+#: GET_DAQ_LIST_INFO's properties.
+LIST_PREDEFINED = 0x01
+LIST_EVENT_FIXED = 0x02
+
+#: GET_DAQ_RESOLUTION_INFO's TIMESTAMP_MODE bits 4 to 7: one tick's unit, in seconds.
+TIMESTAMP_UNITS = {
+    0: 1e-9,
+    1: 1e-8,
+    2: 1e-7,
+    3: 1e-6,
+    4: 1e-5,
+    5: 1e-4,
+    6: 1e-3,
+    7: 1e-2,
+    8: 1e-1,
+    9: 1.0,
+    10: 1e-12,
+    11: 1e-11,
+    12: 1e-10,
+}
+#: GET_DAQ_EVENT_INFO's TIME_UNIT: the same scale, 0 for a nanosecond.
+EVENT_TIME_UNITS = TIMESTAMP_UNITS
+
+
+class DaqError(Exception):
+    """What was asked for cannot be measured this way, and why."""
+
+
+def _word(big_endian: bool) -> str:
+    return ">H" if big_endian else "<H"
+
+
+@dataclass(frozen=True)
+class Processor:
+    """What GET_DAQ_PROCESSOR_INFO and GET_DAQ_RESOLUTION_INFO say."""
+
+    dynamic: bool
+    #: Every list the slave has, or may have: predefined ones included.
+    max_daq: int
+    #: How many of the first lists are predefined, and not the master's.
+    min_daq: int = 0
+    max_events: int = 0
+    id_field: int = ID_ABSOLUTE
+    prescaler: bool = False
+    #: Timestamp bytes in a list's first ODT: 0, 1, 2 or 4.
+    timestamp_size: int = 0
+    #: One timestamp count, in seconds: the unit times TIMESTAMP_TICKS.
+    timestamp_tick: float = 0.0
+    #: The slave always timestamps, and SET_DAQ_LIST_MODE cannot turn it off.
+    timestamp_fixed: bool = False
+    #: The largest one entry may be, and the size every entry is a multiple of.
+    max_entry_size: int = 255
+    entry_granularity: int = 1
+
+    @property
+    def id_size(self) -> int:
+        return ID_SIZES[self.id_field]
+
+
+def parse_processor(data: bytes, big_endian: bool) -> Processor:
+    """GET_DAQ_PROCESSOR_INFO's answer, its PID included."""
+    if len(data) < 8:
+        raise DaqError("GET_DAQ_PROCESSOR_INFO's answer is too short")
+    word = _word(big_endian)
+    properties = data[1]
+    max_daq = struct.unpack_from(word, data, 2)[0]
+    max_events = struct.unpack_from(word, data, 4)[0]
+    return Processor(
+        dynamic=bool(properties & PROPERTY_DYNAMIC),
+        max_daq=max_daq,
+        min_daq=data[6],
+        max_events=max_events,
+        id_field=(data[7] >> 6) & 0x03,
+        prescaler=bool(properties & PROPERTY_PRESCALER),
+        # Said here whether the slave timestamps at all; the resolution
+        # answer says how, and is only asked for then.
+        timestamp_size=1 if properties & PROPERTY_TIMESTAMP else 0,
+    )
+
+
+def with_resolution(processor: Processor, data: bytes, big_endian: bool) -> Processor:
+    """The processor, with GET_DAQ_RESOLUTION_INFO's answer added."""
+    if len(data) < 8:
+        raise DaqError("GET_DAQ_RESOLUTION_INFO's answer is too short")
+    granularity, max_entry, mode = data[1], data[2], data[5]
+    ticks = struct.unpack_from(_word(big_endian), data, 6)[0]
+    size = mode & 0x07
+    if size not in (0, 1, 2, 4):
+        raise DaqError(f"a timestamp of {size} bytes")
+    if not processor.timestamp_size:
+        size = 0  # the processor said it does not timestamp
+    unit = TIMESTAMP_UNITS.get(mode >> 4)
+    if size and unit is None:
+        raise DaqError(f"timestamp unit {mode >> 4}, which XCP does not have")
+    return Processor(
+        dynamic=processor.dynamic,
+        max_daq=processor.max_daq,
+        min_daq=processor.min_daq,
+        max_events=processor.max_events,
+        id_field=processor.id_field,
+        prescaler=processor.prescaler,
+        timestamp_size=size,
+        timestamp_tick=(unit or 0.0) * (ticks or 1),
+        timestamp_fixed=bool(mode & 0x08),
+        max_entry_size=max_entry or 255,
+        entry_granularity=granularity or 1,
+    )
+
+
+@dataclass(frozen=True)
+class StaticList:
+    """One of a static slave's lists, as GET_DAQ_LIST_INFO describes it."""
+
+    number: int
+    max_odt: int
+    max_entries: int
+    #: The event the list is tied to, or None for one the master chooses.
+    fixed_event: int | None = None
+    predefined: bool = False
+
+
+def parse_list_info(number: int, data: bytes, big_endian: bool) -> StaticList:
+    """GET_DAQ_LIST_INFO's answer for list ``number``."""
+    if len(data) < 6:
+        raise DaqError("GET_DAQ_LIST_INFO's answer is too short")
+    properties = data[1]
+    fixed = struct.unpack_from(_word(big_endian), data, 4)[0]
+    return StaticList(
+        number=number,
+        max_odt=data[2],
+        max_entries=data[3],
+        fixed_event=fixed if properties & LIST_EVENT_FIXED else None,
+        predefined=bool(properties & LIST_PREDEFINED),
+    )
+
+
+@dataclass(frozen=True)
+class Event:
+    """One of the ECU's event channels: when it sends what is on it."""
+
+    channel: int
+    name: str = ""
+    #: How often it happens, in seconds; 0 for an event with no fixed rate.
+    period: float = 0.0
+    priority: int = 0
+
+    @property
+    def shown(self) -> str:
+        name = self.name or f"event {self.channel}"
+        if not self.period:
+            return name
+        if self.period >= 1:
+            return f"{name} ({self.period:g} s)"
+        return f"{name} ({self.period * 1000:g} ms)"
+
+
+def parse_event_info(channel: int, data: bytes, name: str = "") -> Event:
+    """GET_DAQ_EVENT_INFO's answer; the name, if any, comes by UPLOAD after it."""
+    if len(data) < 7:
+        raise DaqError("GET_DAQ_EVENT_INFO's answer is too short")
+    cycle, unit, priority = data[4], data[5], data[6]
+    scale = EVENT_TIME_UNITS.get(unit, 0.0)
+    return Event(channel=channel, name=name, period=cycle * scale, priority=priority)
+
+
+@dataclass(frozen=True)
+class Measured:
+    """One thing to measure: where it is, how big, and on which event."""
+
+    key: str
+    address: int
+    size: int
+    event: int
+    extension: int = 0
+
+
+@dataclass(frozen=True)
+class Entry:
+    """One ODT entry: what WRITE_DAQ is given."""
+
+    address: int
+    size: int
+    extension: int = 0
+
+
+@dataclass
+class Odt:
+    entries: list[Entry] = field(default_factory=list)
+    #: What the packet carries after its header: (key, offset, size).
+    slots: list[tuple[str, int, int]] = field(default_factory=list)
+    used: int = 0
+
+
+@dataclass
+class DaqList:
+    number: int
+    event: int
+    odts: list[Odt] = field(default_factory=list)
+    #: Whether its first ODT carries a timestamp.
+    timestamp: bool = False
+
+
+@dataclass
+class Plan:
+    """What goes where, and what could not be fitted in."""
+
+    lists: list[DaqList]
+    #: Measurements left out, each with the reason.
+    refused: list[tuple[str, str]]
+    dynamic: bool
+
+    def odt_count(self) -> int:
+        return sum(len(daq.odts) for daq in self.lists)
+
+
+def _entries_of(item: Measured, processor: Processor) -> list[Entry]:
+    """A measurement as entries: more than one where it is larger than one may be."""
+    most = processor.max_entry_size - processor.max_entry_size % processor.entry_granularity
+    entries, done = [], 0
+    while done < item.size:
+        size = min(most, item.size - done)
+        entries.append(Entry(item.address + done, size, item.extension))
+        done += size
+    return entries
+
+
+def _fill(
+    items: list[Measured],
+    processor: Processor,
+    max_dto: int,
+    max_odt: int,
+    max_entries: int,
+    timestamp: bool,
+    refused: list[tuple[str, str]],
+) -> list[Odt]:
+    """Pack measurements into ODTs, in order, each whole in one ODT."""
+    odts: list[Odt] = []
+    for item in items:
+        if item.size % processor.entry_granularity:
+            refused.append(
+                (
+                    item.key,
+                    f"{item.size} bytes, where entries are in steps of "
+                    f"{processor.entry_granularity}",
+                )
+            )
+            continue
+        entries = _entries_of(item, processor)
+        placed = False
+        for index, odt in enumerate(odts):
+            room = (
+                max_dto
+                - processor.id_size
+                - (processor.timestamp_size if timestamp and index == 0 else 0)
+            )
+            if odt.used + item.size <= room and len(odt.entries) + len(entries) <= max_entries:
+                odt.slots.append((item.key, odt.used, item.size))
+                odt.entries.extend(entries)
+                odt.used += item.size
+                placed = True
+                break
+        if placed:
+            continue
+        first = not odts
+        room = (
+            max_dto - processor.id_size - (processor.timestamp_size if timestamp and first else 0)
+        )
+        if item.size > room or len(entries) > max_entries:
+            refused.append((item.key, f"{item.size} bytes is more than one packet holds"))
+            continue
+        if len(odts) >= max_odt:
+            refused.append((item.key, "the list is full"))
+            continue
+        odts.append(Odt(entries=list(entries), slots=[(item.key, 0, item.size)], used=item.size))
+    return odts
+
+
+def plan(
+    measured: list[Measured],
+    processor: Processor,
+    max_dto: int,
+    static_lists: list[StaticList] | None = None,
+    max_odt: int = LAST_DTO_PID + 1,
+    max_entries: int = 255,
+) -> Plan:
+    """Lay the measurements out in lists and ODTs, one list for each event.
+
+    A dynamic slave gets the lists made for it, numbered from its first one
+    that is not predefined. A static slave's own lists are used, each event
+    in one that is not predefined and is free for it: tied to that event, or
+    to none. ``max_odt`` and ``max_entries`` bound a dynamic list, where the
+    slave says nothing more until an ALLOC fails.
+    """
+    timestamp = processor.timestamp_size > 0
+    refused: list[tuple[str, str]] = []
+    by_event: dict[int, list[Measured]] = {}
+    for item in measured:
+        by_event.setdefault(item.event, []).append(item)
+
+    lists: list[DaqList] = []
+    if processor.dynamic:
+        number = processor.min_daq
+        for event in sorted(by_event):
+            if number >= processor.max_daq:
+                refused.extend((i.key, "the slave has no more DAQ lists") for i in by_event[event])
+                continue
+            odts = _fill(
+                by_event[event], processor, max_dto, max_odt, max_entries, timestamp, refused
+            )
+            if odts:
+                lists.append(DaqList(number, event, odts, timestamp))
+                number += 1
+    else:
+        free = [s for s in static_lists or [] if not s.predefined]
+        # The lists tied to an event first, so an event that has one does
+        # not take a free list another event needs.
+        for event in sorted(by_event, key=lambda e: not any(s.fixed_event == e for s in free)):
+            chosen = next((s for s in free if s.fixed_event == event), None) or next(
+                (s for s in free if s.fixed_event is None), None
+            )
+            if chosen is None:
+                refused.extend(
+                    (i.key, f"no DAQ list is free for event {event}") for i in by_event[event]
+                )
+                continue
+            free.remove(chosen)
+            odts = _fill(
+                by_event[event],
+                processor,
+                max_dto,
+                chosen.max_odt,
+                chosen.max_entries,
+                timestamp,
+                refused,
+            )
+            if odts:
+                lists.append(DaqList(chosen.number, event, odts, timestamp))
+    # Absolute identification numbers every ODT of every list in one byte.
+    if processor.id_field == ID_ABSOLUTE:
+        total = 0
+        for daq in lists:
+            if total + len(daq.odts) > LAST_DTO_PID + 1:
+                for odt in daq.odts:
+                    refused.extend(
+                        (key, "more ODTs than packets can be told apart") for key, *_ in odt.slots
+                    )
+                daq.odts = []
+            total += len(daq.odts)
+        lists = [daq for daq in lists if daq.odts]
+    return Plan(lists=lists, refused=refused, dynamic=processor.dynamic)
+
+
+@dataclass(frozen=True)
+class Sample:
+    """What one packet said: which list, its timestamp, and the values' bytes."""
+
+    daq: int
+    odt: int
+    #: The ECU's time, in seconds from its own zero; None where it does not
+    #: timestamp. A list's later ODTs have their first's.
+    time: float | None
+    values: dict[str, bytes]
+
+
+class Decoder:
+    """Turns DTO packets back into values, for a plan the slave is running.
+
+    ``first_pids`` is what START_STOP_DAQ_LIST answered for each list when it
+    was selected: where the list's ODTs start among the PIDs, for a slave
+    that numbers them absolutely.
+    """
+
+    def __init__(
+        self,
+        the_plan: Plan,
+        processor: Processor,
+        big_endian: bool,
+        first_pids: dict[int, int] | None = None,
+    ) -> None:
+        self._processor = processor
+        self._big_endian = big_endian
+        self._lists = {daq.number: daq for daq in the_plan.lists}
+        self._by_pid: dict[int, tuple[DaqList, int]] = {}
+        if processor.id_field == ID_ABSOLUTE:
+            for daq in the_plan.lists:
+                first = (first_pids or {}).get(daq.number)
+                if first is None:
+                    raise DaqError(f"no first PID for DAQ list {daq.number}")
+                for index in range(len(daq.odts)):
+                    self._by_pid[first + index] = (daq, index)
+        #: The last timestamp of each list, for its ODTs after the first.
+        self._times: dict[int, float] = {}
+        self._wrap = 1 << (8 * processor.timestamp_size) if processor.timestamp_size else 0
+        self._raw: dict[int, int] = {}
+        self._rolls: dict[int, int] = {}
+
+    def _which(self, packet: bytes) -> tuple[DaqList, int] | None:
+        field = self._processor.id_field
+        if field == ID_ABSOLUTE:
+            return self._by_pid.get(packet[0])
+        if field == ID_RELATIVE_BYTE:
+            number = packet[1]
+        else:
+            offset = 2 if field == ID_RELATIVE_WORD_ALIGNED else 1
+            number = struct.unpack_from(_word(self._big_endian), packet, offset)[0]
+        daq = self._lists.get(number)
+        if daq is None or packet[0] >= len(daq.odts):
+            return None
+        return daq, packet[0]
+
+    def decode(self, packet: bytes) -> Sample | None:
+        """The values in one packet, or None for one that is not this plan's."""
+        if not packet or packet[0] > LAST_DTO_PID or len(packet) < self._processor.id_size:
+            return None
+        found = self._which(packet)
+        if found is None:
+            return None
+        daq, index = found
+        at = self._processor.id_size
+        if daq.timestamp and index == 0:
+            size = self._processor.timestamp_size
+            if len(packet) < at + size:
+                return None
+            raw = int.from_bytes(packet[at : at + size], "big" if self._big_endian else "little")
+            # A counter of one, two or four bytes starts again from 0, the
+            # one-byte kind every quarter of a second at a millisecond a
+            # tick: counted, so that time goes on rising.
+            last = self._raw.get(daq.number)
+            if last is not None and raw < last:
+                self._rolls[daq.number] = self._rolls.get(daq.number, 0) + 1
+            self._raw[daq.number] = raw
+            ticks = raw + self._rolls.get(daq.number, 0) * self._wrap
+            self._times[daq.number] = ticks * self._processor.timestamp_tick
+            at += size
+        odt = daq.odts[index]
+        if len(packet) < at + odt.used:
+            return None  # cut short: better nothing than a wrong value
+        values = {key: packet[at + offset : at + offset + size] for key, offset, size in odt.slots}
+        return Sample(daq.number, index, self._times.get(daq.number), values)
