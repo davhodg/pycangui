@@ -226,7 +226,8 @@ file's areas back.
 
 Programming asks first, once a session, and says what will be erased and
 written, in order. *Cancel* stops after the piece being sent now. Polling waits
-while a transfer runs. The demo device's XCP and CCP slaves have flash from
+while a transfer runs, and the DAQ lists are stopped and started again after
+it, set up afresh since a reset loses them. The demo device's XCP and CCP slaves have flash from
 0x4000: erased to FF, and programming can only turn ones into zeros, as real
 flash does. Their checksums are CRC_32 over XCP and ADD_12 over CCP, as the
 demo A2L says, in blocks of up to 0x100 bytes.

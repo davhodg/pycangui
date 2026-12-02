@@ -205,3 +205,22 @@ def test_picking_a_rate_from_the_menu_sets_it(stack, monkeypatch):
     view._on_clicked(row, RATE_COLUMN)
     assert manager.rate("EngineSpeed") is None
     assert row.text(RATE_COLUMN) == POLLED
+
+
+def test_a_transfer_stops_the_lists_and_they_start_again_after(stack, tmp_path):
+    from pycangui.xcp.a2l import Area
+
+    manager, _hub, _bus, node, _ctx = stack
+    manager.set_polled("EngineSpeed", True)
+    wait_until(lambda: manager.measured_by_daq("EngineSpeed"))
+    seen = []
+    manager.transferred.connect(lambda _done: seen.append(running(node)))
+    manager.upload(str(tmp_path / "read.hex"), [Area("a", 0x1000, 0x10)])
+    wait_until(lambda: seen)
+    assert seen == [False], "not running while the transfer ran"
+    wait_until(lambda: manager.measured_by_daq("EngineSpeed"))
+    wait_until(lambda: running(node))
+
+
+def running(node) -> bool:
+    return any(d["running"] for d in node.state.daq.values())

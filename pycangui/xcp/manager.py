@@ -1024,8 +1024,8 @@ class XcpManager(QObject):
     def _rebuild_daq(self) -> None:
         """Set the lists up for what is ticked and on an event, or stop them
         when nothing is. Asked for a little after each change."""
-        if self._processor is None or not self._connected:
-            return
+        if self._processor is None or not self._connected or self._busy:
+            return  # a transfer asks again when it has finished
         wanted = {}
         if not self._paused:
             for name, param in self._polled.items():
@@ -1141,6 +1141,7 @@ class XcpManager(QObject):
         def job() -> str:
             done = False
             try:
+                self._daq_hold()
                 text = fn()
                 done = True
                 return text
@@ -1152,8 +1153,25 @@ class XcpManager(QObject):
                 self._busy = False
                 self.transferring.emit(False)
                 self.transferred.emit(done)
+                if self._processor is not None:
+                    self._daq_key = None  # set up afresh: a reset loses the lists
+                    self._daq_wanted.emit()
 
         self._jobs.put((job, label))
+
+    def _daq_hold(self) -> None:
+        """Stop the DAQ lists for a transfer, as polling is held back: a slave
+        may refuse to program while it sends them, and they take the bus the
+        transfer wants. Started again when it has finished."""
+        if not self._daq_names:
+            return
+        self._decoder, self._daq_names = None, set()
+        try:
+            self.engine.daq_stop()
+        except Exception as exc:  # CCP's errors too; the transfer goes ahead
+            self.result.emit(f"DAQ not stopped: {exc or type(exc).__name__}")
+        else:
+            self.result.emit("DAQ stopped while the transfer runs")
 
     def _step(self) -> None:
         if self._cancel.is_set():
