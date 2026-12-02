@@ -18,6 +18,7 @@ from __future__ import annotations
 import queue
 import struct
 import time
+from dataclasses import replace
 
 from pycangui.ccp import (
     ACKNOWLEDGE,
@@ -113,6 +114,8 @@ class CanCcpEngine(XcpEngine):
         #: The DAQ events, which a CCP slave cannot be asked for: the A2L's
         #: RASTERs, given to it by the manager.
         self.known_events: tuple[daq.Event, ...] = ()
+        #: The A2L's ties of lists to rasters (QP_BLOB), by list number.
+        self.known_lists: dict[int, tuple[int, ...]] = {}
         #: The lists started last, to stop one by one where the slave has no
         #: START_STOP_ALL; and whether it has, None until tried.
         self._running: list[int] = []
@@ -330,7 +333,14 @@ class CanCcpEngine(XcpEngine):
         )
 
     def daq_lists(self, processor: daq.Processor) -> list[daq.StaticList]:
-        return list(self._daq_lists)
+        """The slave's lists, each tied to its raster where the A2L ties it to
+        just one: an ECU that runs a list at one rate refuses it on another."""
+        lists = []
+        for each in self._daq_lists:
+            rasters = self.known_lists.get(each.number, ())
+            fixed = rasters[0] if len(rasters) == 1 else None
+            lists.append(replace(each, fixed_event=fixed))
+        return lists
 
     def daq_events(self, processor: daq.Processor) -> list[daq.Event]:
         return list(self.known_events)

@@ -244,8 +244,9 @@ class XcpManager(QObject):
         except AttributeError:
             pass  # an engine of your own that keeps no such thing
         if hasattr(self.engine, "known_events"):
-            # CCP's events: only the A2L knows them.
+            # CCP's events and which list runs on which: only the A2L knows them.
             self.engine.known_events = tuple(self._a2l_events())
+            self.engine.known_lists = dict(self.a2l.ccp_lists) if self.a2l else {}
 
     def _apply_padding(self) -> None:
         """What the A2L says about talking to the slave, given to the engine:
@@ -595,6 +596,9 @@ class XcpManager(QObject):
         """The A2L's events may differ from the last one's: said, and the
         lists set up again for them."""
         if self._processor is not None:
+            if hasattr(self.engine, "known_lists") and self._static_lists is not None:
+                # Tied by the new file, without asking the slave again.
+                self._static_lists = self.engine.daq_lists(self._processor)
             self.events_known.emit(self.events)
             self._daq_key = None
             self._daq_timer.start()

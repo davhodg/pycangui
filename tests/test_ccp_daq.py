@@ -28,6 +28,18 @@ def wait_until(pred, timeout=5.0):
         time.sleep(0.005)
 
 
+def test_the_a2ls_qp_blobs_tie_lists_to_rasters():
+    assert A2l.load(str(resources.path("demo.a2l"))).ccp_lists == {0: (1,), 1: (2,)}
+
+
+def test_a_list_tied_to_a_raster_is_the_one_used_for_it(stack):
+    manager, _hub, node = stack
+    manager.set_rate("EngineSpeed", 2)
+    manager.set_polled("EngineSpeed", True)
+    wait_until(lambda: running(node))
+    assert [n for n, d in node.state.daq.items() if d["running"]] == [1]
+
+
 def test_the_a2ls_rasters_are_the_events():
     a2l = A2l.load(str(resources.path("demo.a2l")))
     assert [(e.channel, e.name, e.period) for e in a2l.ccp_events] == [

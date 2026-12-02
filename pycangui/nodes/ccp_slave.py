@@ -31,7 +31,9 @@ PROGRAM_6 write six bytes a frame rather than five.
 
 It has three DAQ lists of its own, as a CCP slave does, on two event
 channels: 1 every 10 ms and 2 every 100 ms, which resources/demo.a2l's
-RASTERs name, since CCP has no way to ask. GET_DAQ_SIZE says how many ODTs
+RASTERs name, since CCP has no way to ask. Lists 0 and 1 run at one rate
+each, as its QP_BLOBs say, and refuse the other; list 2 runs at either.
+GET_DAQ_SIZE says how many ODTs
 a list has and its first PID, and clears it; SET_DAQ_PTR and WRITE_DAQ fill
 it in an element at a time; START_STOP prepares it on an event, and
 START_STOP_ALL starts every prepared list at once. Each ODT goes out as its
@@ -90,6 +92,9 @@ WRITE_DAQ = 0x16
 DAQ_LISTS = (4, 4, 2)
 #: The event channels, each every how many polls: 10 ms and 100 ms.
 EVENTS = {1: 1, 2: 10}
+#: The lists that run on one event channel only, as resources/demo.a2l's
+#: QP_BLOBs say: list 0 at 10 ms, list 1 at 100 ms. List 2 runs on either.
+TIED = {0: 1, 1: 2}
 #: What one packet carries after its PID.
 ODT_BYTES = 7
 
@@ -410,6 +415,8 @@ def _daq(node, command: int, counter: int, body: bytes) -> bytes:
         return _answer(ACKNOWLEDGE, counter)
     if last >= len(daq["odts"]) or event not in EVENTS:
         return _answer(ERR_OUT_OF_RANGE, counter)
+    if TIED.get(number, event) != event:
+        return _answer(ERR_OUT_OF_RANGE, counter)  # this list runs at another rate
     every = max(1, struct.unpack(">H", body[4:6])[0])  # 0 is taken as 1
     daq.update(last=last, event=event, prescaler=every, prepared=mode == 2, running=mode == 1)
     return _answer(ACKNOWLEDGE, counter)

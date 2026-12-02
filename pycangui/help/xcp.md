@@ -157,7 +157,9 @@ CCP has DAQ lists too, and they are always the slave's own: connecting asks
 how many it has (GET_DAQ_SIZE, list by list), and they are filled and started
 the same way. A CCP slave cannot be asked what its events are, so they are
 the A2L's `RASTER`s in its `IF_DATA ASAP1B_CCP` -- without them there is
-nothing to choose, and everything is polled. A CCP packet carries no
+nothing to choose, and everything is polled. Where its `SOURCE`s tie a list to
+one raster (`QP_BLOB ... RASTER`), that list is only started on that raster,
+as such an ECU insists. A CCP packet carries no
 timestamp, so its values are timed by when they arrive. A slave without
 START_STOP_ALL has its lists started and stopped one at a time.
 

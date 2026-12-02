@@ -85,6 +85,16 @@ ASAP2_VERSION 1 60
     /end RASTER
     /begin RASTER "100 ms" "100ms" 2 3 100
     /end RASTER
+    /* Which of the slave's lists runs on which raster: list 0 at 10 ms, list
+       1 at 100 ms. List 2 is not tied, and goes where it is needed. */
+    /begin SOURCE "10 ms" 3 10
+        /begin QP_BLOB 0 LENGTH 4 CAN_ID_FIXED 0x7B1 FIRST_PID 0 RASTER 1
+        /end QP_BLOB
+    /end SOURCE
+    /begin SOURCE "100 ms" 3 100
+        /begin QP_BLOB 1 LENGTH 4 CAN_ID_FIXED 0x7B1 FIRST_PID 4 RASTER 2
+        /end QP_BLOB
+    /end SOURCE
 /end IF_DATA
 
 /begin COMPU_METHOD rpm_conv "engine speed"

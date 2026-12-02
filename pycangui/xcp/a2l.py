@@ -605,6 +605,9 @@ class A2l:
         #: The DAQ events of CCP's IF_DATA: its RASTERs. A CCP slave cannot
         #: be asked for them, so without these it has none.
         self.ccp_events: list[Event] = []
+        #: CCP's DAQ lists that its IF_DATA ties to rasters, by list number:
+        #: the rasters each may be started on.
+        self.ccp_lists: dict[int, tuple[int, ...]] = {}
         #: MOD_PAR's EPK: the software version this file was made for, and
         #: where in the slave's memory the slave keeps its own, to compare.
         self.epk: str | None = None
@@ -938,6 +941,8 @@ class A2l:
             self.daq_events = _daq_events(module)
         if not self.ccp_events:
             self.ccp_events = _ccp_events(module)
+        if not self.ccp_lists:
+            self.ccp_lists = _ccp_lists(module)
         self.memory_segments += _memory_segments(module)
         self.sectors += _sectors(module)
         for protocol, pages in (("XCP", _xcp_pages(module)), ("CCP", _ccp_pages(module))):
@@ -1654,6 +1659,27 @@ def _ccp_events(module: _Block) -> list[Event]:
             continue
         period = (rate or 0) * CSE_UNITS.get(unit if unit is not None else -1, 0.0)
         found.append(Event(channel, _plain(fields[0]) or _plain(fields[1]), period))
+    return found
+
+
+def _ccp_lists(module: _Block) -> dict[int, tuple[int, ...]]:
+    """CCP's ``QP_BLOB``s, one in each ``SOURCE``: ``list LENGTH n CAN_ID_FIXED
+    id FIRST_PID p RASTER r ...``. The list number first, then the rasters
+    after RASTER -- the event channels it may be started on. A blob that
+    names none leaves its list free for any."""
+    found = {}
+    for blob in _all(module, "QP_BLOB"):
+        words = [str(w) for w in blob.fields()]
+        number = _integer(words[0]) if words else None
+        if number is None or "RASTER" not in words:
+            continue
+        rasters = []
+        for word in words[words.index("RASTER") + 1 :]:
+            if (channel := _integer(word)) is None:
+                break  # the next keyword
+            rasters.append(channel)
+        if rasters:
+            found[number] = tuple(rasters)
     return found
 
 
