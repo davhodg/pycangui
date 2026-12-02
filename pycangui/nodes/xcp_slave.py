@@ -37,6 +37,14 @@ of how they shipped, which may be read but not written. The ECU works from
 one page and the master reads and writes one, and SET_CAL_PAGE moves
 either; COPY_CAL_PAGE puts the reference back over the working page.
 
+Measurements can also be sent by the slave itself, in DAQ lists: the master
+says once which addresses it wants on which event, and the slave sends them
+every time the event happens, with its own timestamp. Two events, every 10 ms
+and every 100 ms. ``DAQ_DYNAMIC`` says which kind of DAQ it has: dynamic, where
+the master makes the lists (FREE_DAQ, ALLOC_DAQ, ALLOC_ODT, ALLOC_ODT_ENTRY),
+or static, two lists of its own -- the second tied to the 100 ms event -- that
+the master clears and fills in.
+
 XCP on CAN has no standard identifiers -- every project picks a pair -- so
 these are pycangui's own.
 
@@ -48,14 +56,16 @@ from __future__ import annotations
 
 import math
 import struct
+import time
 import zlib
 
 NAME = "XCP slave"
 DESCRIPTION = (
     "A calibratable memory with flash and two calibration pages: connect, upload, unlock, "
-    "download, program, in blocks."
+    "download, program, in blocks, and DAQ lists."
 )
-RATE_HZ = 20
+#: How often ``poll`` runs: the 10 ms event's rate.
+RATE_HZ = 100
 
 COMMAND_ID = 0x7A0
 RESPONSE_ID = 0x7A1
@@ -86,6 +96,21 @@ PROGRAM_CLEAR = 0xD1
 PROGRAM = 0xD0
 PROGRAM_RESET = 0xCF
 PROGRAM_NEXT = 0xCA
+CLEAR_DAQ_LIST = 0xE3
+SET_DAQ_PTR = 0xE2
+WRITE_DAQ = 0xE1
+SET_DAQ_LIST_MODE = 0xE0
+START_STOP_DAQ_LIST = 0xDE
+START_STOP_SYNCH = 0xDD
+GET_DAQ_CLOCK = 0xDC
+GET_DAQ_PROCESSOR_INFO = 0xDA
+GET_DAQ_RESOLUTION_INFO = 0xD9
+GET_DAQ_LIST_INFO = 0xD8
+GET_DAQ_EVENT_INFO = 0xD7
+FREE_DAQ = 0xD6
+ALLOC_DAQ = 0xD5
+ALLOC_ODT = 0xD4
+ALLOC_ODT_ENTRY = 0xD3
 
 POSITIVE = 0xFF
 ERROR = 0xFE
@@ -99,6 +124,8 @@ ERR_MODE_NOT_VALID = 0x27
 ERR_SEGMENT_NOT_VALID = 0x28
 ERR_SEQUENCE = 0x29
 ERR_ACCESS_DENIED = 0x35
+ERR_DAQ_ACTIVE = 0x11
+ERR_DAQ_CONFIG = 0x2A
 
 #: CONNECT's communication mode: slave block mode (an UPLOAD answered in
 #: several packets), and GET_COMM_MODE_INFO answered.
@@ -115,6 +142,8 @@ MAX_CTO = 8
 #: unlock before it may write anything; bit 4 is programming.
 RESOURCE_CAL = 0x01
 RESOURCE_PGM = 0x10
+#: DAQ, which this slave offers to anybody: measuring is not writing.
+RESOURCE_DAQ = 0x04
 #: The checksum BUILD_CHECKSUM makes, by its XCP number: CRC-32.
 CHECKSUM_CRC_32 = 0x09
 
@@ -170,6 +199,26 @@ IGNITION_MAP = 0x2300
 PART_NUMBER = 0x2400
 PART_NUMBER_TEXT = b"PCG-DEMO-0001"
 
+#: DAQ: dynamic, where the master makes the lists, or static, the two below.
+DAQ_DYNAMIC = True
+#: The most lists a master may make, on a dynamic slave.
+MAX_DAQ_DYNAMIC = 4
+#: A static slave's lists: its most ODTs, its most entries in one, and the
+#: event it is tied to (None for any).
+STATIC_LISTS = ((3, 7, None), (2, 7, 1))
+#: The events: (name, how many polls apart, cycle and unit as XCP gives them).
+#: Unit 6 is milliseconds.
+EVENTS = ((b"10 ms", 1, 10, 6), (b"100 ms", 10, 100, 6))
+#: Where an event's name is put for the master to UPLOAD.
+EVENT_NAME_ADDRESS = 0x0F80
+#: The timestamp: four bytes, in microseconds (XCP's unit 3).
+TIMESTAMP_BYTES = 4
+TIMESTAMP_UNIT = 3
+#: SET_DAQ_LIST_MODE's timestamp bit.
+MODE_TIMESTAMP = 0x10
+#: The largest one entry may be: a whole packet after its PID.
+MAX_ENTRY = MAX_CTO - 1
+
 
 def _tables(memory: bytearray, order: str) -> None:
     """Lay out the curve and the map, in this slave's byte order."""
@@ -209,6 +258,36 @@ def start(node, *, ctx):
     #: Elements still to come in a DOWNLOAD or PROGRAM block, and which.
     node.state.block = 0
     node.state.block_command = None
+    node.state.daq_dynamic = DAQ_DYNAMIC
+    _free_daq(node)
+    node.state.started = time.monotonic()
+
+
+def _free_daq(node) -> None:
+    """No lists running, and on a dynamic slave none at all. Each list is a
+    dict: its ODTs, each a list of (address, size); its event; whether it
+    timestamps; whether it is selected and running; its first PID."""
+    node.state.daq_pointer = None
+    if node.state.daq_dynamic:
+        node.state.daq = {}
+        node.state.daq_allocated = False
+    else:
+        node.state.daq = {
+            number: _empty_list(max_odt, fixed)
+            for number, (max_odt, _e, fixed) in enumerate(STATIC_LISTS)
+        }
+
+
+def _empty_list(odts: int, event: int | None = None) -> dict:
+    return {
+        "odts": [[] for _ in range(odts)],
+        "sizes": [None] * odts,  # entries allocated in each ODT; None, as many as fit
+        "event": event if event is not None else 0,
+        "timestamp": False,
+        "selected": False,
+        "running": False,
+        "first_pid": 0,
+    }
 
 
 def poll(node, *, ctx):
@@ -218,8 +297,37 @@ def poll(node, *, ctx):
     reading the right address or simply reading zero.
     """
     node.state.polls += 1
-    rpm = 800 + 3000 * (1 + math.sin(node.state.polls / 40)) / 2
+    rpm = 800 + 3000 * (1 + math.sin(node.state.polls / 200)) / 2
     struct.pack_into("<H", node.state.memory, ENGINE_SPEED, int(rpm))
+    _send_daq(node)
+
+
+def _ticks(node) -> int:
+    """The slave's clock in microseconds, as its timestamps carry it."""
+    elapsed = int((time.monotonic() - node.state.started) * 1_000_000)
+    return elapsed & ((1 << (8 * TIMESTAMP_BYTES)) - 1)
+
+
+def _send_daq(node) -> None:
+    """Each running list whose event has come round sends its ODTs: the PID,
+    the timestamp in the first where asked for, and the entries' bytes."""
+    stamp = struct.pack("<I", _ticks(node))
+    for number in sorted(node.state.daq):
+        daq = node.state.daq[number]
+        if not daq["running"]:
+            continue
+        _name, every, _cycle, _unit = EVENTS[daq["event"]]
+        if node.state.polls % every:
+            continue
+        for index, odt in enumerate(daq["odts"]):
+            if not odt:
+                continue
+            packet = bytearray([daq["first_pid"] + index])
+            if index == 0 and daq["timestamp"]:
+                packet += stamp
+            for address, size in odt:
+                packet += node.state.memory[address : address + size]
+            node.send(RESPONSE_ID, bytes(packet))
 
 
 def on_frame(node, frame, *, ctx):
@@ -244,7 +352,7 @@ def _handle(node, data: bytes) -> bytes | list[bytes] | None:
         # What the master reads its whole world out of: which resources are
         # protected, the byte order and granularity, then the biggest
         # command and data packets it may use, then the protocol version.
-        resources = RESOURCE_CAL | RESOURCE_PGM
+        resources = RESOURCE_CAL | RESOURCE_DAQ | RESOURCE_PGM
         basic = SLAVE_BLOCK_MODE | OPTIONAL_INFO
         return (
             bytes([POSITIVE, resources, basic, MAX_CTO])
@@ -259,6 +367,8 @@ def _handle(node, data: bytes) -> bytes | list[bytes] | None:
 
     if command == DISCONNECT:
         node.state.connected = False
+        for daq in node.state.daq.values():  # a master gone measures nothing
+            daq["running"] = daq["selected"] = False
         return bytes([POSITIVE])
 
     if command == SYNCH:
@@ -345,7 +455,172 @@ def _handle(node, data: bytes) -> bytes | list[bytes] | None:
     ):
         return _paging(node, command, data)
 
+    if CLEAR_DAQ_LIST >= command >= ALLOC_ODT_ENTRY:
+        return _daq(node, command, data)
+
     return _programming(node, command, data)
+
+
+def _word(data: bytes, at: int) -> int:
+    return struct.unpack_from("<H", data, at)[0]
+
+
+def _daq(node, command: int, data: bytes) -> bytes:
+    """The DAQ commands: describing the processor and the events, making or
+    clearing lists, filling them in, and starting and stopping them."""
+    lists = node.state.daq
+    if command == GET_DAQ_PROCESSOR_INFO:
+        dynamic = node.state.daq_dynamic
+        properties = (0x01 if dynamic else 0x00) | 0x10  # dynamic or not; timestamps
+        max_daq = MAX_DAQ_DYNAMIC if dynamic else len(STATIC_LISTS)
+        # MAX_DAQ, MAX_EVENT_CHANNEL, MIN_DAQ (none predefined), and the key
+        # byte: absolute ODT numbers, one byte of PID.
+        return (
+            bytes([POSITIVE, properties]) + struct.pack("<HH", max_daq, len(EVENTS)) + bytes([0, 0])
+        )
+
+    if command == GET_DAQ_RESOLUTION_INFO:
+        # Granularity and largest entry, the same for STIM, then the
+        # timestamp's size and unit, and the ticks in one count.
+        mode = TIMESTAMP_BYTES | TIMESTAMP_UNIT << 4
+        return bytes([POSITIVE, 1, MAX_ENTRY, 1, MAX_ENTRY, mode]) + struct.pack("<H", 1)
+
+    if command == GET_DAQ_EVENT_INFO:
+        channel = _word(data, 2)
+        if channel >= len(EVENTS):
+            return bytes([ERROR, ERR_OUT_OF_RANGE])
+        name, _every, cycle, unit = EVENTS[channel]
+        node.state.memory[EVENT_NAME_ADDRESS : EVENT_NAME_ADDRESS + len(name)] = name
+        node.state.mta = EVENT_NAME_ADDRESS
+        # Properties (DAQ), most lists on it, name length, cycle, unit, priority.
+        return bytes([POSITIVE, 0x04, 0xFF, len(name), cycle, unit, 0])
+
+    if command == GET_DAQ_LIST_INFO:
+        number = _word(data, 2)
+        if node.state.daq_dynamic:
+            return bytes([ERROR, ERR_CMD_UNKNOWN])  # a dynamic slave's lists are the master's
+        if number >= len(STATIC_LISTS):
+            return bytes([ERROR, ERR_OUT_OF_RANGE])
+        max_odt, max_entries, fixed = STATIC_LISTS[number]
+        properties = 0x04 | (0x02 if fixed is not None else 0)  # DAQ; event fixed
+        return bytes([POSITIVE, properties, max_odt, max_entries]) + struct.pack("<H", fixed or 0)
+
+    if command == GET_DAQ_CLOCK:
+        return bytes([POSITIVE, 0, 0, 0]) + struct.pack("<I", _ticks(node))
+
+    if command == START_STOP_SYNCH:
+        mode = data[1]
+        for daq in lists.values():
+            if mode == 0:  # stop every list
+                daq["running"] = daq["selected"] = False
+            elif daq["selected"]:
+                daq["running"] = mode == 1  # 1 starts the selected, 2 stops them
+                daq["selected"] = False
+        return bytes([POSITIVE])
+
+    if command == START_STOP_DAQ_LIST:
+        number = _word(data, 2)
+        if number not in lists:
+            return bytes([ERROR, ERR_OUT_OF_RANGE])
+        daq = lists[number]
+        # Numbered across every list in order: absolute ODT numbers.
+        daq["first_pid"] = sum(len(lists[n]["odts"]) for n in sorted(lists) if n < number)
+        mode = data[1]
+        if mode == 2:
+            daq["selected"] = True
+        else:
+            daq["running"] = mode == 1
+        return bytes([POSITIVE, daq["first_pid"]])
+
+    if any(daq["running"] for daq in lists.values()):
+        # Changing a list's set-up while lists run would send half of each.
+        return bytes([ERROR, ERR_DAQ_ACTIVE])
+
+    if command in (FREE_DAQ, ALLOC_DAQ, ALLOC_ODT, ALLOC_ODT_ENTRY):
+        if not node.state.daq_dynamic:
+            return bytes([ERROR, ERR_CMD_UNKNOWN])
+        return _allocate(node, command, data)
+
+    if command == CLEAR_DAQ_LIST:
+        number = _word(data, 2)
+        if number not in lists:
+            return bytes([ERROR, ERR_OUT_OF_RANGE])
+        for odt in lists[number]["odts"]:
+            odt.clear()
+        return bytes([POSITIVE])
+
+    if command == SET_DAQ_PTR:
+        number, odt, entry = _word(data, 2), data[4], data[5]
+        if number not in lists or odt >= len(lists[number]["odts"]):
+            return bytes([ERROR, ERR_OUT_OF_RANGE])
+        node.state.daq_pointer = [number, odt, entry]
+        del lists[number]["odts"][odt][entry:]  # written from here on
+        return bytes([POSITIVE])
+
+    if command == WRITE_DAQ:
+        if node.state.daq_pointer is None:
+            return bytes([ERROR, ERR_SEQUENCE])
+        number, odt, entry = node.state.daq_pointer
+        daq = lists[number]
+        size, address = data[2], struct.unpack_from("<I", data, 4)[0]
+        entries = daq["odts"][odt]
+        most = daq["sizes"][odt]
+        if most is None:  # a static list's ODT, as many as it allows
+            most = STATIC_LISTS[number][1] if not node.state.daq_dynamic else 0
+        room = MAX_CTO - 1 - (TIMESTAMP_BYTES if odt == 0 else 0)
+        used = sum(s for _a, s in entries)
+        if entry >= most or size > MAX_ENTRY or used + size > room:
+            return bytes([ERROR, ERR_DAQ_CONFIG])
+        if address + size > len(node.state.memory):
+            return bytes([ERROR, ERR_OUT_OF_RANGE])
+        entries.append((address, size))
+        node.state.daq_pointer[2] += 1
+        return bytes([POSITIVE])
+
+    if command == SET_DAQ_LIST_MODE:
+        mode, number, event = data[1], _word(data, 2), _word(data, 4)
+        if number not in lists or event >= len(EVENTS):
+            return bytes([ERROR, ERR_OUT_OF_RANGE])
+        fixed = None if node.state.daq_dynamic else STATIC_LISTS[number][2]
+        if fixed is not None and event != fixed:
+            return bytes([ERROR, ERR_DAQ_CONFIG])
+        lists[number]["event"] = event
+        lists[number]["timestamp"] = bool(mode & MODE_TIMESTAMP)
+        return bytes([POSITIVE])
+
+    return bytes([ERROR, ERR_CMD_UNKNOWN])
+
+
+def _allocate(node, command: int, data: bytes) -> bytes:
+    """A dynamic slave's lists, made by the master in the standard's order:
+    FREE_DAQ, ALLOC_DAQ, every ALLOC_ODT, then every ALLOC_ODT_ENTRY."""
+    lists = node.state.daq
+    if command == FREE_DAQ:
+        _free_daq(node)
+        return bytes([POSITIVE])
+    if command == ALLOC_DAQ:
+        count = _word(data, 2)
+        if lists or count > MAX_DAQ_DYNAMIC:
+            return bytes([ERROR, ERR_SEQUENCE if lists else ERR_OUT_OF_RANGE])
+        for number in range(count):
+            lists[number] = _empty_list(0)
+        return bytes([POSITIVE])
+    number = _word(data, 2)
+    if number not in lists:
+        return bytes([ERROR, ERR_OUT_OF_RANGE])
+    daq = lists[number]
+    if command == ALLOC_ODT:
+        if daq["odts"] or any(s is not None for d in lists.values() for s in d["sizes"]):
+            return bytes([ERROR, ERR_SEQUENCE])  # an ODT after the entries began
+        daq["odts"] = [[] for _ in range(data[4])]
+        daq["sizes"] = [None] * data[4]
+        return bytes([POSITIVE])
+    # ALLOC_ODT_ENTRY
+    odt, count = data[4], data[5]
+    if odt >= len(daq["odts"]):
+        return bytes([ERROR, ERR_OUT_OF_RANGE])
+    daq["sizes"][odt] = count
+    return bytes([POSITIVE])
 
 
 def _in_segment(at: int, size: int) -> bool:

@@ -927,6 +927,9 @@ class NativeCanEngine(XcpEngine):
         """The lists made (dynamic) or cleared (static), their entries written,
         their mode and event set, each selected, and all started at once."""
         word = self._word
+        # Whatever was running stops first: a slave will not have lists
+        # changed under it while it sends them.
+        self.command(daq.CMD_START_STOP_SYNCH, bytes([daq.SYNCH_STOP_ALL]))
         if plan.dynamic:
             # In this order and no other: every ALLOC_ODT before any
             # ALLOC_ODT_ENTRY, as the standard has it.
