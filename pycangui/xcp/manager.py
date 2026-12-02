@@ -36,6 +36,7 @@ from pycangui.uds import images
 from pycangui.xcp import (
     DATATYPES,
     RESOURCE_CAL,
+    RESOURCE_DAQ,
     CalPage,
     checksum,
     decode_value,
@@ -375,6 +376,8 @@ class XcpManager(QObject):
     def unlock(self, resource: int) -> None:
         def fn() -> str:
             seed = self.engine.get_seed(resource)
+            if not seed:
+                return f"{self.protocol} resource 0x{resource:02X} is not locked"
             key = self._key_for(resource, bytes(seed))
             self.engine.unlock(key)
             info = self.engine.info
@@ -1066,16 +1069,36 @@ class XcpManager(QObject):
     def _learn_daq(self) -> str:
         """Ask the slave what DAQ it has, on connecting: on the worker."""
         try:
+            unlocked = self._unlock_daq()
             processor = self.engine.daq_processor()
             static = None if processor.dynamic else self.engine.daq_lists(processor)
             events = self.engine.daq_events(processor)
-        except (XcpError, TimeoutError, UnsupportedError, daqs.DaqError) as exc:
+        except Exception as exc:  # a missing key algorithm too; connecting goes on
             return f"DAQ not available: {exc or type(exc).__name__}"
         self._processor, self._static_lists, self._slave_events = processor, static, events
         self.events_known.emit(self.events)
         self._daq_wanted.emit()
         kind = "dynamic" if processor.dynamic else f"static, {processor.max_daq} lists"
-        return f"DAQ {kind}, {len(self.events)} events"
+        return f"DAQ {kind}, {len(self.events)} events{unlocked}"
+
+    def _unlock_daq(self) -> str:
+        """Seed and key for DAQ, where the slave protects it, as a transfer
+        unlocks PGM: with the same hook or DLL, and before anything is asked,
+        since a locked slave refuses every DAQ command. XCP says on connecting
+        whether DAQ is protected; a CCP slave is asked for a seed, and gives
+        none for a resource it does not protect."""
+        engine = self.engine
+        resource = getattr(engine, "daq_resource", RESOURCE_DAQ)
+        info = engine.info
+        if getattr(engine, "says_protection", True) and not (
+            info is not None and info.protection & resource
+        ):
+            return ""
+        seed = bytes(engine.get_seed(resource))
+        if not seed:
+            return ""
+        engine.unlock(self._key_for(resource, seed))
+        return ", unlocked"
 
     def _rebuild_daq(self) -> None:
         """Set the lists up for what is ticked and on an event, or stop them

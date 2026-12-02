@@ -148,6 +148,11 @@ clock, so its values line up with everything else in **Signals and Plot**,
 and pausing stops the lists until the pause ends. Disconnecting stops them
 too.
 
+A slave that protects DAQ with its seed and key is unlocked on connecting, by
+the same hook or DLL as **Unlock CAL**, before anything about DAQ is asked.
+Without a key algorithm it says DAQ is not available, and everything is
+polled.
+
 CCP has DAQ lists too, and they are always the slave's own: connecting asks
 how many it has (GET_DAQ_SIZE, list by list), and they are filled and started
 the same way. A CCP slave cannot be asked what its events are, so they are

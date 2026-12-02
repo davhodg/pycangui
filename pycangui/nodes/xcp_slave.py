@@ -251,6 +251,9 @@ def start(node, *, ctx):
     node.state.xcp_page = WORKING
     node.state.connected = False
     node.state.unlocked = 0  # the resources unlocked, as bits
+    #: The resources protected by the seed and key: add RESOURCE_DAQ to have
+    #: DAQ locked too.
+    node.state.protected = RESOURCE_CAL | RESOURCE_PGM
     node.state.asked = 0  # the resource the last seed was for
     node.state.programming = False
     node.state.mta = 0
@@ -391,14 +394,14 @@ def _handle(node, data: bytes) -> bytes | list[bytes] | None:
 
     if command == GET_STATUS:
         # The session, then which resources are still protected.
-        locked = (RESOURCE_CAL | RESOURCE_PGM) & ~node.state.unlocked
+        locked = node.state.protected & ~node.state.unlocked
         return bytes([POSITIVE, 0x00, locked, 0x00, 0x00, 0x00])
 
     if command == GET_SEED:
         # A master that names no resource is taken to mean calibration,
         # which is what this slave unlocked for anybody before it had PGM.
         node.state.asked = (data[2] if len(data) > 2 else 0) or RESOURCE_CAL
-        if node.state.unlocked & node.state.asked:
+        if not node.state.protected & node.state.asked & ~node.state.unlocked:
             return bytes([POSITIVE, 0])  # no seed: it is not locked
         return bytes([POSITIVE, len(SEED), *SEED])
 
@@ -408,7 +411,7 @@ def _handle(node, data: bytes) -> bytes | list[bytes] | None:
             return bytes([ERROR, ERR_ACCESS_DENIED])
         node.state.unlocked |= node.state.asked
         # What is still protected.
-        return bytes([POSITIVE, (RESOURCE_CAL | RESOURCE_PGM) & ~node.state.unlocked])
+        return bytes([POSITIVE, node.state.protected & ~node.state.unlocked])
 
     if command == SET_MTA:
         node.state.mta = struct.unpack("<I", data[4:8])[0]
@@ -470,6 +473,8 @@ def _daq(node, command: int, data: bytes) -> bytes:
     """The DAQ commands: describing the processor and the events, making or
     clearing lists, filling them in, and starting and stopping them."""
     lists = node.state.daq
+    if node.state.protected & ~node.state.unlocked & RESOURCE_DAQ:
+        return bytes([ERROR, ERR_ACCESS_LOCKED])
     if command == GET_DAQ_PROCESSOR_INFO:
         dynamic = node.state.daq_dynamic
         # Dynamic or not; prescalers; timestamps.

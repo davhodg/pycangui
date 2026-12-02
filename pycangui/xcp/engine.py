@@ -321,6 +321,10 @@ class XcpEngine(ABC):
     on_daq = None
     #: The highest PID a DAQ packet can have: above it, an answer or an event.
     last_dto_pid = daq.LAST_DTO_PID
+    #: The resource DAQ is unlocked as, and whether the slave says which
+    #: resources are protected (XCP's GET_STATUS) or has to be asked for a seed.
+    daq_resource = RESOURCE_DAQ
+    says_protection = True
 
     def offers_daq(self, info: ConnectInfo) -> bool:
         """Whether to ask the slave about DAQ lists on connecting: XCP's

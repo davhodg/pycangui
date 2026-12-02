@@ -93,8 +93,9 @@ EVENTS = {1: 1, 2: 10}
 #: What one packet carries after its PID.
 ODT_BYTES = 7
 
-#: Resources, as CCP numbers them: calibration and programming.
+#: Resources, as CCP numbers them: calibration, DAQ and programming.
 RESOURCE_CAL = 0x01
+RESOURCE_DAQ = 0x02
 RESOURCE_PGM = 0x40
 
 #: Every answer is a command return message: this, a return code, then the
@@ -184,6 +185,9 @@ def start(node, *, ctx):
     node.state.mta1 = 0  # where MOVE copies to
     node.state.connected = False
     node.state.unlocked = 0  # the resources unlocked, as bits
+    #: The resources protected by the seed and key: add RESOURCE_DAQ to have
+    #: DAQ locked too.
+    node.state.protected = RESOURCE_CAL | RESOURCE_PGM
     node.state.asked = 0  # the resource the last seed was for
     node.state.mta = 0
     node.state.polls = 0
@@ -274,7 +278,7 @@ def _handle(node, data: bytes) -> bytes | None:
 
     if command == GET_SEED:
         node.state.asked = (body[0] if body else 0) or RESOURCE_CAL
-        protected = 0 if node.state.unlocked & node.state.asked else 1
+        protected = 1 if node.state.protected & node.state.asked & ~node.state.unlocked else 0
         return _answer(ACKNOWLEDGE, counter, bytes([protected, *SEED]))
 
     if command == UNLOCK:
@@ -358,6 +362,8 @@ def _handle(node, data: bytes) -> bytes | None:
 
 def _daq(node, command: int, counter: int, body: bytes) -> bytes:
     """The DAQ commands: a list sized and cleared, filled, prepared, started."""
+    if node.state.protected & ~node.state.unlocked & RESOURCE_DAQ:
+        return _answer(ERR_ACCESS_LOCKED, counter)
     if command == START_STOP_ALL:
         for daq in node.state.daq.values():
             # Start every prepared list, or stop every one.

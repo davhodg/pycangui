@@ -54,6 +54,7 @@ from pycangui.ccp import (
     NOT_THERE,
     PID_EVENT,
     PID_RETURN,
+    RESOURCE_DAQ,
     RESOURCE_PGM,
     RETURN_CODES,
     SIX,
@@ -87,6 +88,9 @@ class CanCcpEngine(XcpEngine):
     pages_apart = False
     #: DAQ packets go up to 0xFD; 0xFE is an event message, 0xFF an answer.
     last_dto_pid = LAST_DTO_PID
+    daq_resource = RESOURCE_DAQ
+    #: CONNECT says nothing of what is protected: GET_SEED is asked.
+    says_protection = False
 
     def __init__(self, bus: BusManager, ctx=None) -> None:
         self._bus = bus
@@ -178,8 +182,8 @@ class CanCcpEngine(XcpEngine):
     def get_seed(self, resource: int) -> bytes:
         answer = self.command(CMD_GET_SEED, bytes([resource]))
         # The first byte says whether that resource is protected at all; the
-        # rest is the seed.
-        return answer[1:]
+        # rest is the seed. None for one that is not: nothing to unlock.
+        return answer[1:] if answer[:1] != b"\x00" else b""
 
     def unlock(self, key: bytes) -> None:
         self.command(CMD_UNLOCK, key[:MOST_PER_FRAME])

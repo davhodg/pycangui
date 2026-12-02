@@ -145,3 +145,44 @@ def test_a_prescaled_rate_is_sent_with_start_stop(stack):
     manager.set_polled("EngineSpeed", True)
     wait_until(lambda: running(node))
     assert [d["prescaler"] for d in node.state.daq.values() if d["running"]] == [2]
+
+
+KEY_HOOK = "def compute_key(resource, seed, *, ctx):\n    return bytes(b ^ 0xFF for b in seed)\n"
+
+
+def _locked_daq(manager, node, module, with_key: bool) -> None:
+    """Reconnect to the slave with DAQ protected, with or without a key hook."""
+    from pycangui.core import workspaces
+
+    manager.disconnect_slave()
+    wait_until(lambda: not manager.is_connected)
+    node.state.protected |= module.RESOURCE_DAQ
+    node.state.unlocked = 0
+    if with_key:
+        (workspaces.hooks_dir() / "xcp.py").write_text(KEY_HOOK)
+        manager._hooks.reload()
+    manager.connect_slave()
+    wait_until(lambda: manager.is_connected)
+
+
+def test_a_slave_that_locks_daq_is_unlocked_with_the_key_hook(stack):
+    from pycangui.nodes import ccp_slave
+
+    manager, _hub, node = stack
+    _locked_daq(manager, node, ccp_slave, with_key=True)
+    wait_until(lambda: manager.events)
+    manager.set_polled("EngineSpeed", True)
+    wait_until(lambda: running(node))
+    assert node.state.unlocked & ccp_slave.RESOURCE_DAQ
+
+
+def test_without_a_key_a_locked_daq_leaves_it_polled(stack):
+    from pycangui.nodes import ccp_slave
+
+    manager, hub, node = stack
+    _locked_daq(manager, node, ccp_slave, with_key=False)
+    manager.set_polled("EngineSpeed", True)
+    before = samples(hub, "EngineSpeed")
+    wait_until(lambda: samples(hub, "EngineSpeed") > before + 2)
+    assert manager.events == []
+    assert not running(node)
