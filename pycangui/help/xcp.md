@@ -250,6 +250,32 @@ it, set up afresh since a reset loses them. The demo device's XCP and CCP slaves
 flash does. Their checksums are CRC_32 over XCP and ADD_12 over CCP, as the
 demo A2L says, in blocks of up to 0x100 bytes.
 
+## Calibration sets
+
+A calibration set is the values of characteristics kept in a file, to put
+back later, hand to someone else, or compare. pycangui writes and reads
+**DCM**, the plain text every calibration tool exchanges, with the values
+physical -- after conversion -- so a set can be read and edited by hand. The
+three entries are under the **A2L** button, once connected:
+
+- **Save calibration set...** reads the characteristics the list shows -- all
+  of them, or those the filter and the group leave -- from the ECU into a
+  file: values, arrays, text, curves and maps with their axis points, and
+  shared axes.
+- **Load calibration set...** writes a file's characteristics into the ECU,
+  after asking. Shared axes go first, since the curves and maps that use them
+  are laid out by them; a curve's own axis points go with it. Left out, and
+  listed in the output: a name the A2L does not have, a value outside the
+  A2L's limits, a size that is not the ECU's, and a curve or map whose shared
+  or fixed axis is not the file's, since its values would then be against
+  other points.
+- **Compare with calibration set...** reads the ECU and opens a window of
+  what differs from the file, and in what: values, an axis, the size, text.
+
+Parameters that share memory, as the demo's `Limits` and `SpeedLimit` do,
+are each in a set: loading one with both writes the second over the first.
+Writing needs calibration unlocked, as a single value does.
+
 ## Pages: calibration pages
 
 A slave with calibration pages keeps more than one copy of its constants: a

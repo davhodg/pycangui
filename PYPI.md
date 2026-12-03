@@ -63,7 +63,7 @@ pip install "pycangui[all]"
 - **CANopen**: node list, object dictionary, PDO configuration, EMCY, LSS, SYNC, DCF save, apply and compare, firmware download (CiA 302-3), and the network's PDOs, heartbeats and emergencies saved as a DBC.
 - **UDS** over ISO-TP: sessions, security access, DIDs, DTCs, routines, and firmware transfer in either direction.
 - **J1939**: nodes from address claims, DM1 faults with lamp status and the failure mode in words, multi-packet messages (TP.BAM and TP.CM), requesting and sending PGNs, and SPNs decoded from a J1939 DBC.
-- **XCP and CCP on CAN**: connect, seed and key, reading and writing A2L measurements and characteristics, measured by polling or by DAQ lists, curves and maps as tables, and flashing.
+- **XCP and CCP on CAN**: connect, seed and key, reading and writing A2L measurements and characteristics, measured by polling or by DAQ lists, curves and maps as tables, calibration sets saved, loaded and compared as DCM, and flashing.
 - **Custom panes**: the values a job needs -- CANopen objects, XCP and CCP measurements and characteristics by their A2L names, or UDS data identifiers -- laid out as a form with labels and units. Built with no code, and polled into Signals and Plot.
 - **ASCII Log**: reads any CAN identifier as text, for devices that print a console into the data bytes.
 - **CAN off an oscilloscope**: frames that [pyscopegui](https://github.com/davhodg/pyscopegui), also on [PyPI](https://pypi.org/project/pyscopegui/), decodes from a scope's channel arrive by UDP multicast, and are traced, decoded and plotted like frames from an adapter. The other way, pycangui sends its signals to pyscopegui, to show beside its instruments and to trigger on.

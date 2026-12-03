@@ -39,6 +39,7 @@ from pycangui.ui.confirm import Confirmations
 from pycangui.ui.file_watch import FileWatch
 from pycangui.ui.persist import remember
 from pycangui.ui.xcp_pages import PagesTab
+from pycangui.ui.xcp_sets import SetActions
 from pycangui.ui.xcp_table import TableWindow
 from pycangui.ui.xcp_transfer import TransferTab
 from pycangui.xcp import RESOURCE_CAL
@@ -497,6 +498,9 @@ class XcpView(QWidget):
             "the identifiers stay as they are."
         )
         self.remove_a2l_action.triggered.connect(lambda _checked=False: self._remove_a2l())
+        #: Calibration sets, saved, loaded and compared: under the same button,
+        #: since they are the A2L's characteristics.
+        self.sets = SetActions(self, manager, a2l_menu, self._shown_names)
         self.a2l_btn.setMenu(a2l_menu)
         # Above the tabs, beside the connection: both tabs use the A2L, the
         # Parameters tab for its names and the Transfer tab for its areas.
@@ -999,6 +1003,14 @@ class XcpView(QWidget):
         if not self.manager.events:
             return ""
         return self.manager.rate_label(name) or POLLED
+
+    def _shown_names(self) -> list[str]:
+        """The parameters the list shows now, as filtered: by name."""
+        return [
+            item.data(0, ROLE_NAME)
+            for i in range(self.tree.topLevelItemCount())
+            if not (item := self.tree.topLevelItem(i)).isHidden()
+        ]
 
     def _rows(self):
         """Every row with a tick, an array's values included."""

@@ -44,6 +44,7 @@ IMAGE = "image"  # Intel HEX, S-record, raw binary
 LOG = "log"  # captured traffic, recorded and replayed
 MEASUREMENT = "measurement"  # MDF/MF4: decoded signals rather than frames
 A2L = "a2l"
+CALSET = "calset"  # calibration sets: DCM files of characteristics' values
 SCRIPT = "script"
 EXPORT = "export"
 PLUGIN = "plugin"  # plugin packages, installed and exported

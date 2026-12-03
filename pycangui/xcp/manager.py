@@ -38,9 +38,11 @@ from pycangui.xcp import (
     RESOURCE_CAL,
     RESOURCE_DAQ,
     CalPage,
+    calset,
     checksum,
     decode_value,
     encode_value,
+    sets,
 )
 from pycangui.xcp import daq as daqs
 from pycangui.xcp import transfer as plans
@@ -127,6 +129,12 @@ class XcpManager(QObject):
     #: The DAQ events measurements can be put on, as a list of daq.Event;
     #: empty when the slave has no DAQ, or is not connected.
     events_known = Signal(object)
+    #: A calibration set being read, written or compared: what, done, out of.
+    set_step = Signal(str, int, int)
+    #: A set compared with the ECU: the differences (calset.Difference), and the file.
+    compared = Signal(object, str)
+    #: A set job has ended, however it ended.
+    set_finished = Signal()
     #: From the worker: the DAQ lists should be set up again.
     _daq_wanted = Signal()
 
@@ -623,6 +631,17 @@ class XcpManager(QObject):
         data = self.engine.read(param.address, size, **_space(param))
         return decode_value(data, param.datatype, self._big_endian(param))
 
+    def _write_phys(self, param: Parameter, phys: float) -> None:
+        """One value written, physical: converted back, and where it has a bit
+        mask only its own bits -- the rest of the stored value is somebody
+        else's, and is read first so that it can be put back."""
+        raw = param.conversion.to_raw(phys) if param.conversion else phys
+        if (mask := _mask(param)) is not None:
+            kept = int(self._read_raw(param)) & ~mask
+            raw = kept | ((round(raw) << _shift(mask)) & mask)
+        data = encode_value(raw, param.datatype, self._big_endian(param))
+        self.engine.write(param.address, data, **_space(param))
+
     def _read_value(self, param: Parameter) -> float:
         return self._phys(param, self._read_raw(param))
 
@@ -733,12 +752,7 @@ class XcpManager(QObject):
 
         def fn() -> str:
             try:
-                raw = param.conversion.to_raw(phys) if param.conversion else phys
-                if (mask := _mask(param)) is not None:
-                    kept = int(self._read_raw(param)) & ~mask
-                    raw = kept | ((round(raw) << _shift(mask)) & mask)
-                data = encode_value(raw, param.datatype, self._big_endian(param))
-                self.engine.write(param.address, data, **_space(param))
+                self._write_phys(param, phys)
                 now = self._read_value(param)
             except TimeoutError:
                 self.answered.emit(name, None, "timeout")
@@ -799,17 +813,7 @@ class XcpManager(QObject):
         a2l = self.a2l
 
         def fn() -> str:
-            counts = {}
-            for holder, letter, address, datatype, owner in a2l.counts_to_read(table):
-                size = DATATYPES[datatype][1]
-                data = self.engine.read(address, size, **_space(owner))
-                counts[(holder, letter)] = int(
-                    decode_value(data, datatype, self._big_endian(owner))
-                )
-            before = a2l.find(table.name)
-            resolved = a2l.resolve(table.name, counts) if counts or before.counted else before
-            if counts or resolved is not before:
-                self.reshaped.emit(table.name)
+            resolved = self._resolved(table)
             if not resolved.readable:
                 return f"read {table.name}: {resolved.unreadable}"
             for axis in resolved.axes:
@@ -823,6 +827,118 @@ class XcpManager(QObject):
             return f"{table.name} read: {shape} values"
 
         self._submit(f"read {table.name}", fn)
+
+    def _resolved(self, table: Parameter) -> Parameter:
+        """A curve, a map or an AXIS_PTS worked out as it is in the slave now:
+        where the number of points is kept there, that is read first, since
+        the values are somewhere else for five points than for eight."""
+        a2l = self.a2l
+        counts = {}
+        for holder, letter, address, datatype, owner in a2l.counts_to_read(table):
+            size = DATATYPES[datatype][1]
+            data = self.engine.read(address, size, **_space(owner))
+            counts[(holder, letter)] = int(decode_value(data, datatype, self._big_endian(owner)))
+        before = a2l.find(table.name)
+        resolved = a2l.resolve(table.name, counts) if counts or before.counted else before
+        if counts or resolved is not before:
+            self.reshaped.emit(table.name)
+        return resolved
+
+    # --- calibration sets --------------------------------------------------------------
+    def set_names(self, names: list[str] | None = None) -> list[str]:
+        """The characteristics a set is made of: those named, or every one the
+        A2L has, that can be read -- shared axes, curves and maps included."""
+        if self.a2l is None:
+            return []
+        wanted = names if names is not None else [p.name for p in self.a2l.characteristics()]
+        return [
+            n
+            for n in wanted
+            if (p := self.a2l.find(n)) is not None and p.kind == "CHARACTERISTIC" and p.readable
+        ]
+
+    def save_set(self, path: str, names: list[str] | None = None) -> None:
+        """The characteristics read from the ECU into a DCM file."""
+        chosen = self.set_names(names)
+        where = workspace_files.shown(path, self._ctx.workspace_dir)
+
+        def fn() -> str:
+            found, failed = sets.read_set(self, chosen, self._set_step("Saving the set"))
+            source = Path(self.a2l.path).name if self.a2l.path else "the A2L"
+            Path(path).write_text(
+                calset.to_dcm(found, f"Read by pycangui with {source}"), encoding="utf-8"
+            )
+            return f"Saved {len(found.entries)} characteristic(s) to {where}" + _not_done(
+                failed, "not read"
+            )
+
+        self._set_job("save the set", fn)
+
+    def load_set(self, path: str, beyond_limits: bool = False) -> None:
+        """A DCM file's characteristics written to the ECU: those the A2L has,
+        within its limits unless ``beyond_limits`` says otherwise."""
+        try:
+            wanted = calset.from_dcm(Path(path).read_text(encoding="utf-8", errors="replace"))
+        except (OSError, calset.DcmError) as exc:
+            self.result.emit(f"Load set: {exc}")
+            return
+        where = workspace_files.shown(path, self._ctx.workspace_dir)
+
+        def fn() -> str:
+            written, skipped = sets.write_set(
+                self, wanted, self._set_step("Loading the set"), beyond_limits
+            )
+            skipped |= {n: f"{kind}, which is not read" for n, kind in wanted.skipped.items()}
+            return f"Loaded {len(written)} characteristic(s) from {where}" + _not_done(
+                skipped, "not written"
+            )
+
+        self._set_job("load the set", fn)
+
+    def compare_set(self, path: str) -> None:
+        """A DCM file against what the ECU holds now, for the characteristics in
+        the file the A2L has; the differences on ``compared``."""
+        try:
+            theirs = calset.from_dcm(Path(path).read_text(encoding="utf-8", errors="replace"))
+        except (OSError, calset.DcmError) as exc:
+            self.result.emit(f"Compare set: {exc}")
+            return
+        where = workspace_files.shown(path, self._ctx.workspace_dir)
+
+        def fn() -> str:
+            names = self.set_names(list(theirs.entries))
+            ours, failed = sets.read_set(self, names, self._set_step("Comparing the set"))
+            # Only what both have: a name the A2L lacks is not this ECU's to differ.
+            theirs.entries = {n: e for n, e in theirs.entries.items() if n in ours.entries}
+            differences = calset.compare(ours, theirs)
+            self.compared.emit(differences, path)
+            return f"Compared {where} with the ECU: {len(differences)} differ" + _not_done(
+                failed, "not read"
+            )
+
+        self._set_job("compare the set", fn)
+
+    def _set_step(self, what: str):
+        return lambda done, total: self.set_step.emit(what, done, total)
+
+    def _set_job(self, label: str, fn) -> None:
+        if self.a2l is None:
+            self.result.emit(f"{label}: no A2L loaded")
+        elif not self._connected:
+            self.result.emit(f"{label}: not connected")
+        elif self._busy:
+            self.result.emit(f"{label}: a transfer is running")
+        else:
+
+            def job() -> str:
+                try:
+                    return fn()
+                finally:
+                    self.set_finished.emit()
+
+            self._submit(label, job)
+            return
+        self.set_finished.emit()
 
     def beyond_limits(self, name: str, text: str) -> tuple[float, float, float] | None:
         """A value that is outside the limits the A2L gives its characteristic.
@@ -867,14 +983,7 @@ class XcpManager(QObject):
         def fn() -> str:
             # A name, a number, or both as they are shown: Run, 1, Run (1).
             phys = float(named_values.plain(text, param.choices))
-            raw = param.conversion.to_raw(phys) if param.conversion else phys
-            if (mask := _mask(param)) is not None:
-                # Only its own bits: the rest of the stored value is somebody
-                # else's, and is read first so that it can be put back.
-                kept = int(self._read_raw(param)) & ~mask
-                raw = kept | ((round(raw) << _shift(mask)) & mask)
-            data = encode_value(raw, param.datatype, self._big_endian(param))
-            self.engine.write(param.address, data, **_space(param))
+            self._write_phys(param, phys)
             return f"{name} <- {self.shown(name, phys)}"
 
         self._submit(f"write {name}", fn)
@@ -1478,6 +1587,15 @@ def _first_difference(got: bytes, wanted: bytes) -> int:
         if a != b:
             return at
     return min(len(got), len(wanted))
+
+
+def _not_done(why: dict[str, str], said: str, most: int = 5) -> str:
+    """``; 2 not written: A (why), B (why)`` -- the first few, and how many."""
+    if not why:
+        return ""
+    listed = ", ".join(f"{name} ({reason})" for name, reason in list(why.items())[:most])
+    more = f", and {len(why) - most} more" if len(why) > most else ""
+    return f"; {len(why)} {said}: {listed}{more}"
 
 
 def _text(data: bytes) -> str:
