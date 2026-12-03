@@ -428,6 +428,10 @@ class Parameter:
     #: than on any (DEFAULT_EVENT_LIST).
     daq_events: tuple[int, ...] = ()
     daq_fixed: bool = False
+    #: How often the ECU changes it, in seconds, from its MAX_REFRESH: no
+    #: use measuring it faster. None where the file does not say, or says
+    #: it is not by time (an angle, when it changes).
+    refresh: float | None = None
 
     @property
     def readable(self) -> bool:
@@ -1263,6 +1267,11 @@ class A2l:
             parameter.own_decimals = _decimals(shown[0])
         if unit := block.after("PHYS_UNIT"):
             parameter.phys_unit = _plain(unit[0])
+        if (refresh := block.after("MAX_REFRESH", 2)) and (
+            (unit := _integer(refresh[0])) in CSE_UNITS
+        ):
+            if (steps := _integer(refresh[1])) and steps > 0:
+                parameter.refresh = steps * CSE_UNITS[unit]
         for listed in _all(block, "DAQ_EVENT"):
             for kind in ("FIXED_EVENT_LIST", "DEFAULT_EVENT_LIST"):
                 events = [

@@ -1008,6 +1008,14 @@ class XcpManager(QObject):
         for channel in self._a2l_choice(param)[0]:
             if channel in allowed:
                 return channel, 1
+        if param is not None and param.refresh:
+            # As often as the ECU changes it, and no more: the quickest rate
+            # not faster than that, or the slowest there is.
+            timed = [o for o in self._offered(name) if o[0] > 0]
+            fits = [o for o in timed if o[0] >= param.refresh * (1 - 1e-9)]
+            if fits or timed:
+                _period, event, every = fits[0] if fits else timed[-1]
+                return event, every
         timed = [e for e in self.events_for(name) if e.period > 0]
         fastest = min(timed, key=lambda e: e.period) if timed else self.events_for(name)[0]
         return fastest.channel, 1
@@ -1045,6 +1053,12 @@ class XcpManager(QObject):
         and where the slave has prescalers, each of them every so many times --
         leaving out a period one of its events already has. Each is (label,
         event, prescaler)."""
+        return [
+            (self._label(event, every), event, every) for _p, event, every in self._offered(name)
+        ]
+
+    def _offered(self, name: str) -> list[tuple[float, int, int]]:
+        """The rates of :meth:`rates_for` as (period, event, prescaler)."""
         events = self.events_for(name)
         found = [(e.period, e.channel, 1) for e in events]
         if self._processor is not None and self._processor.prescaler:
@@ -1056,7 +1070,7 @@ class XcpManager(QObject):
                         periods.add(period)
                         found.append((event.period * every, event.channel, every))
         found.sort(key=lambda f: (f[0] == 0, f[0]))  # no fixed rate last
-        return [(self._label(event, every), event, every) for _p, event, every in found]
+        return found
 
     def set_rate(self, name: str, event: int | None, prescaler: int = 1) -> None:
         """Measure on ``event``, every ``prescaler`` times it happens, or polled

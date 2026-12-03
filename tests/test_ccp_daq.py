@@ -198,3 +198,36 @@ def test_without_a_key_a_locked_daq_leaves_it_polled(stack):
     wait_until(lambda: samples(hub, "EngineSpeed") > before + 2)
     assert manager.events == []
     assert not running(node)
+
+
+def test_max_refresh_is_how_often_the_ecu_changes_it():
+    a2l = A2l.load(str(resources.path("demo.a2l")))
+    assert a2l.parameters["CoolantTemp"].refresh == pytest.approx(0.1)
+    assert a2l.parameters["EngineSpeed"].refresh is None
+    odd = A2l.parse(
+        '/begin MEASUREMENT A "" UBYTE NO_COMPU_METHOD 0 0 0 1 ECU_ADDRESS 1 MAX_REFRESH 998 1'
+        " /end MEASUREMENT"
+    )
+    assert odd.parameters["A"].refresh is None, "998: when it changes, which is not a time"
+
+
+def test_a_measurement_starts_on_the_rate_its_max_refresh_gives(stack):
+    manager, *_ = stack
+    assert (manager.rate("CoolantTemp"), manager.prescaler("CoolantTemp")) == (2, 1)
+
+
+@pytest.mark.parametrize(
+    ("refresh", "chosen"),
+    [(0.05, (1, 5)), (0.3, (2, 5)), (5.0, (2, 10)), (0.001, (1, 1))],
+    ids=["a prescaled rate", "the next slower", "slower than all", "faster than all"],
+)
+def test_max_refresh_picks_the_quickest_rate_not_faster_than_it(stack, refresh, chosen):
+    manager, *_ = stack
+    manager.a2l.find("EngineSpeed").refresh = refresh
+    assert (manager.rate("EngineSpeed"), manager.prescaler("EngineSpeed")) == chosen
+
+
+def test_a_rate_chosen_by_hand_wins_over_max_refresh(stack):
+    manager, *_ = stack
+    manager.set_rate("CoolantTemp", 1)
+    assert manager.rate("CoolantTemp") == 1

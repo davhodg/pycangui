@@ -137,6 +137,9 @@ ASAP2_VERSION 1 60
 /begin MEASUREMENT CoolantTemp "Coolant temperature"
     SWORD NO_COMPU_METHOD 0 0 -40 215
     ECU_ADDRESS 0x1004
+    /* Changed by the ECU every 100 ms: over CCP, whose A2L ties no
+       measurement to a raster, that is the one it starts on. */
+    MAX_REFRESH 3 100
     /* No conversion, so no unit from one: the measurement gives its own. */
     PHYS_UNIT "degC"
     FORMAT "%4.0"

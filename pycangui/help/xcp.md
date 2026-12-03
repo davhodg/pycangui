@@ -138,8 +138,10 @@ being asked for it ten times a second. When the slave has them, connecting says
 so in the output, with how many events it has, and the **Rate** column appears
 beside *Plot*. Click a row's rate to choose *polled* or one of the events; the
 choice is kept for next time. Until one is chosen, a measurement is on the
-event its A2L gives it (`DAQ_EVENT` in its `IF_DATA XCP`), otherwise on the
-fastest. Where the slave has prescalers -- every CCP slave does -- each
+event its A2L gives it (`DAQ_EVENT` in its `IF_DATA XCP`); otherwise, where
+the A2L says how often the ECU changes it (`MAX_REFRESH`), on the quickest
+rate not faster than that -- the demo's CoolantTemp, every 100 ms, over CCP;
+otherwise on the fastest. Where the slave has prescalers -- every CCP slave does -- each
 event is offered every second, fifth and tenth time it happens too, *50 ms: 10
 ms, 1 in 5*, unless another event already has that period. The events are named as the A2L's `DAQ` block names them, or as the
 slave does where the A2L has none; a measurement the A2L ties to a
