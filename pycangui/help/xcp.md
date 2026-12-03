@@ -103,7 +103,13 @@ would otherwise hide while they went on being read. Where the A2L sorts its
 parameters into `GROUP`s and `FUNCTION`s, the **Group** box beside the filter
 shows one of them at a time, with the groups inside it, each listed under the
 one it is in; the filter then narrows that further. A file with none shows no
-box. Which file the names came from is shown beside the
+box. Structures, as A2L 1.7 writes them (a `TYPEDEF_STRUCTURE` and an
+`INSTANCE` of it), are listed by their parts: `Engine.speed`, `Engine.inner.a`,
+and `Engines[1].speed` for an array of them. A group that names the instance
+holds all of its parts, and an `OVERWRITE` in the instance changes the
+conversion, limits, unit or format of the part it names. A part reached
+through a pointer (`ADDRESS_TYPE`) is listed and not read. The demo's
+`Limits` is one. Which file the names came from is shown beside the
 **A2L** button, and **Remove** under it forgets the file -- including one that has moved since, which
 is reported at startup and then sits there marked *(missing)*. **Reload** reads it
 again, after a new build has written it.

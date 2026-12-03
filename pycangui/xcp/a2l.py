@@ -6,9 +6,10 @@ It lists a file's MEASUREMENTs and CHARACTERISTICs with where each one is, what
 type it is, and how its raw value becomes a number somebody recognises. Single
 values are read in full, and so is a row of them: an array measurement or a
 block of values, element by element. Curves and maps are read with their axes,
-wherever the record layout puts them (see :mod:`pycangui.xcp.layouts`); text
-and three-dimensional maps are listed, so that the file is seen whole, and
-marked as not readable here.
+wherever the record layout puts them (see :mod:`pycangui.xcp.layouts`), and
+text as a string. An INSTANCE of a TYPEDEF is read as the parameters it
+stands for, a structure as each of its parts. Three-dimensional maps are
+listed, so that the file is seen whole, and marked as not readable here.
 
 A2L is nested blocks of positional fields and optional keywords::
 
@@ -920,10 +921,12 @@ class A2l:
                     self._only_values.add(fields[0])
                 if (how := block.after("FNC_VALUES", 3)) and how[2] == "COLUMN_DIR":
                     self._by_column.add(fields[0])
-        measurements = module.blocks("MEASUREMENT")
-        characteristics = module.blocks("CHARACTERISTIC")
+        instances = _instances(module)
+        measurements = module.blocks("MEASUREMENT") + instances.measurements
+        characteristics = module.blocks("CHARACTERISTIC") + instances.characteristics
         # The shared axes before the curves and maps that use them.
-        readers = [(self._axis_points, block) for block in module.blocks("AXIS_PTS")]
+        shared = module.blocks("AXIS_PTS") + instances.axis_points
+        readers = [(self._axis_points, block) for block in shared]
         readers += [(self._measurement, block) for block in measurements]
         readers += [(self._characteristic, block) for block in characteristics]
         for done, (read, block) in enumerate(readers):
@@ -931,6 +934,9 @@ class A2l:
                 progress(done / len(readers))
             if (parameter := read(block)) is not None:
                 self.parameters[parameter.name] = parameter
+        for name, why in instances.problems.items():
+            if (parameter := self.parameters.get(name)) is not None:
+                parameter.unreadable = why
         if self.xcp_on_can is None:
             self.xcp_on_can = _xcp_on_can(module)
         if not self.timeouts:
@@ -949,6 +955,9 @@ class A2l:
             if pages:
                 self.pages.setdefault(protocol, pages)
         self._read_groups(module, measurements + characteristics)
+        for group in self.groups.values():
+            # A group that names an instance of a structure holds its parts.
+            group.members = [part for m in group.members for part in instances.parts.get(m, [m])]
         for parameters in _all(module, "MOD_PAR"):
             if self.epk is None and (epk := parameters.after("EPK")):
                 self.epk = str(epk[0])
@@ -1267,6 +1276,384 @@ class A2l:
                 if events and not parameter.daq_events:
                     parameter.daq_events = tuple(events)
                     parameter.daq_fixed = kind == "FIXED_EVENT_LIST"
+
+
+# --- structures: TYPEDEF and INSTANCE (ASAM MCD-2 MC 1.7) ----------------------------------
+#: The positional fields of each TYPEDEF after its name and description, and
+#: what an INSTANCE of it is read as.
+_TYPEDEF_FIELDS = {
+    "TYPEDEF_MEASUREMENT": 6,  # Datatype Conversion Resolution Accuracy Lower Upper
+    "TYPEDEF_CHARACTERISTIC": 6,  # Type Deposit MaxDiff Conversion Lower Upper
+    "TYPEDEF_AXIS": 7,  # InputQuantity Deposit MaxDiff Conversion MaxAxisPoints Lower Upper
+    "TYPEDEF_STRUCTURE": 1,  # Size
+    "TYPEDEF_BLOB": 1,  # Size
+}
+
+
+@dataclass
+class _Instances:
+    """A module's INSTANCEs, each turned into the MEASUREMENT, CHARACTERISTIC
+    or AXIS_PTS blocks it stands for, so that they are read as those are.
+
+    An instance of a structure is a parameter for each of its components,
+    however deep: ``inst.comp.inner``, and ``inst[2].comp`` for an array of
+    structures, numbered as an array is (see :func:`_sized`). An array of
+    single values is read as an array, as a MATRIX_DIM on the parameter
+    would be.
+    """
+
+    measurements: list[_Block] = field(default_factory=list)
+    characteristics: list[_Block] = field(default_factory=list)
+    axis_points: list[_Block] = field(default_factory=list)
+    #: Why one cannot be read, by name, for those read anyway to be listed.
+    problems: dict[str, str] = field(default_factory=dict)
+    #: The names each instance, or structure within one, became: so that a
+    #: GROUP naming the instance holds its parts.
+    parts: dict[str, list[str]] = field(default_factory=dict)
+
+
+def _instances(module: _Block) -> _Instances:
+    typedefs = {}
+    for kind in _TYPEDEF_FIELDS:
+        for block in module.blocks(kind):
+            if block.fields():
+                typedefs[str(block.fields()[0])] = block
+    found = _Instances()
+    for instance in module.blocks("INSTANCE"):
+        f = instance.fields()
+        if len(f) < 4:
+            continue
+        name, typedef, address = str(f[0]), str(f[2]), _integer(f[3])
+        extras = _kept(instance)
+        problem = ""
+        if address is None:
+            problem = "the file gives it no address"
+        elif (pointer := instance.after("ADDRESS_TYPE")) and pointer[0] != "DIRECT":
+            problem = "it is reached through a pointer, which is not followed"
+        overwrites = {}
+        for block in instance.blocks("OVERWRITE"):
+            if (o := block.fields()) and len(o) >= 2:
+                target = str(o[0])
+                inside = target == name or target.startswith((f"{name}.", f"{name}["))
+                full = target if inside else f"{name}.{target}"
+                overwrites[(full, _integer(o[1]) or 0)] = block
+        _place_instance(
+            found,
+            typedefs,
+            name,
+            _plain(f[1]),
+            typedef,
+            address or 0,
+            _dimensions(instance, "MATRIX_DIM"),
+            extras,
+            overwrites,
+            problem,
+            depth=0,
+        )
+    return found
+
+
+#: How deep structures may go inside one another: a structure that holds
+#: itself is a mistake in the file, not a reason to run out of stack.
+_STRUCTURE_DEPTH = 16
+
+
+def _place_instance(
+    found: _Instances,
+    typedefs: dict[str, _Block],
+    name: str,
+    description: str,
+    typedef_name: str,
+    address: int,
+    dimensions: list[int],
+    extras: list,
+    overwrites: dict[tuple[str, int], _Block],
+    problem: str,
+    depth: int,
+) -> list[str]:
+    """Make the blocks for one instance, or one component of a structure, at
+    ``address``; the names made."""
+    typedef = typedefs.get(typedef_name)
+    if typedef is None or depth > _STRUCTURE_DEPTH:
+        # Listed all the same, as a measurement the file names and cannot be read.
+        found.measurements.append(
+            _Block(
+                "MEASUREMENT",
+                [name, _Text(description), "UBYTE", "NO_COMPU_METHOD", "0", "0", "0", "0"],
+            )
+        )
+        found.problems[name] = (
+            f"its type, {typedef_name}, is not in the file"
+            if typedef is None
+            else "its structures go too deep inside one another"
+        )
+        return [name]
+    f = typedef.fields()
+    positional = f[2 : 2 + _TYPEDEF_FIELDS[typedef.kind]]
+    if len(positional) < _TYPEDEF_FIELDS[typedef.kind]:
+        return []
+    if typedef.kind == "TYPEDEF_STRUCTURE":
+        return _place_structure(
+            found, typedefs, typedef, name, address, dimensions, extras, overwrites, problem, depth
+        )
+    if typedef.kind == "TYPEDEF_BLOB":
+        found.measurements.append(
+            _Block(
+                "MEASUREMENT",
+                [name, _Text(description), "UBYTE", "NO_COMPU_METHOD", "0", "0", "0", "0"],
+            )
+        )
+        found.problems[name] = "it is a blob, bytes the file gives no meaning to"
+        return [name]
+    description = description or _plain(f[1])
+    rest = _without(_after_fields(typedef, 2 + len(positional)), "MATRIX_DIM", 3)
+    own = _dimensions(typedef, "MATRIX_DIM")
+    # The structure's array is outside the type's own: its index the slower.
+    dims = [d for d in own + dimensions if d > 1]
+    if len(dims) > 3:
+        found.problems[name] = f"it has {len(dims)} dimensions, and up to three are read"
+        dims = []
+    matrix = ["MATRIX_DIM", *[str(d) for d in dims]] if dims else []
+    overwrite = overwrites.get((name, 0))
+    changed = _overwritten(overwrite)
+    positional = list(positional)
+    at = hex(address)
+    if typedef.kind == "TYPEDEF_MEASUREMENT":
+        if overwrite is not None:
+            positional[1] = changed.get("CONVERSION", positional[1])
+            positional[4:6] = changed.get("LIMITS", positional[4:6])
+        items = [
+            name,
+            _Text(description),
+            *positional,
+            *changed.get("keywords", []),
+            "ECU_ADDRESS",
+            at,
+            *matrix,
+            *extras,
+            *rest,
+        ]
+        found.measurements.append(_Block("MEASUREMENT", items))
+    elif typedef.kind == "TYPEDEF_CHARACTERISTIC":
+        shape, layout, max_diff, conversion, lower, upper = positional
+        if dims and shape == VALUE:
+            shape = VAL_BLK
+        elif dims:
+            found.problems[name] = f"it is an array of {shape} characteristics, which is not read"
+            matrix = []
+        if overwrite is not None:
+            conversion = changed.get("CONVERSION", conversion)
+            lower, upper = changed.get("LIMITS", (lower, upper))
+        rest = [_axis_overwritten(item, n, name, overwrites) for n, item in _numbered_axes(rest)]
+        items = [
+            name,
+            _Text(description),
+            shape,
+            at,
+            layout,
+            max_diff,
+            conversion,
+            lower,
+            upper,
+            *changed.get("keywords", []),
+            *matrix,
+            *extras,
+            *rest,
+        ]
+        found.characteristics.append(_Block("CHARACTERISTIC", items))
+    else:  # TYPEDEF_AXIS
+        quantity, layout, max_diff, conversion, most, lower, upper = positional
+        if dims:
+            found.problems[name] = "it is an array of axes, which is not read"
+        if overwrite is not None:
+            conversion = changed.get("CONVERSION", conversion)
+            lower, upper = changed.get("LIMITS", (lower, upper))
+            quantity = changed.get("INPUT_QUANTITY", quantity)
+        items = [
+            name,
+            _Text(description),
+            at,
+            quantity,
+            layout,
+            max_diff,
+            conversion,
+            most,
+            lower,
+            upper,
+            *changed.get("keywords", []),
+            *extras,
+            *rest,
+        ]
+        found.axis_points.append(_Block("AXIS_PTS", items))
+    if problem:
+        found.problems.setdefault(name, problem)
+    return [name]
+
+
+def _place_structure(
+    found: _Instances,
+    typedefs: dict[str, _Block],
+    structure: _Block,
+    name: str,
+    address: int,
+    dimensions: list[int],
+    extras: list,
+    overwrites: dict[tuple[str, int], _Block],
+    problem: str,
+    depth: int,
+) -> list[str]:
+    """Each component of a structure, or of each structure in an array of
+    them, numbered and laid out as an array of values is."""
+    size = _integer(structure.fields()[2]) or 0
+    if (pointer := structure.after("ADDRESS_TYPE")) and pointer[0] != "DIRECT":
+        problem = problem or "it is reached through a pointer, which is not followed"
+    dims = [d for d in dimensions if d > 1]
+    if dims and not size:
+        problem = problem or "the file does not say how big its structure is"
+    if math.prod(dims or [1]) > MOST_ELEMENTS:
+        problem = problem or f"it is more than {MOST_ELEMENTS} structures"
+        dims = []
+    # Slowest first, as an array's indices are: the file's first size is the fastest.
+    order = list(reversed(dims))
+    made = []
+    for flat, indices in enumerate(product(*(range(d) for d in order))):
+        here = name + "".join(f"[{i}]" for i in indices)
+        base = address + flat * size
+        inner = []
+        first = len(found.characteristics)
+        components = structure.blocks("STRUCTURE_COMPONENT")
+        for component in components:
+            c = component.fields()
+            if len(c) < 3:
+                continue
+            offset = _integer(c[2])
+            if offset is None:
+                continue
+            inner += _place_instance(
+                found,
+                typedefs,
+                f"{here}.{c[0]}",
+                "",
+                str(c[1]),
+                base + offset,
+                _dimensions(component, "MATRIX_DIM"),
+                extras,
+                overwrites,
+                problem,
+                depth + 1,
+            )
+        # An axis named inside a structure is the one beside it, in this one.
+        beside = {str(c.fields()[0]) for c in components if c.fields()}
+        for block in found.characteristics[first:]:
+            for axis in block.blocks("AXIS_DESCR"):
+                _refer_within(axis, beside, here)
+        found.parts[here] = inner
+        made += inner
+    if order:
+        found.parts[name] = made
+    return made
+
+
+def _refer_within(axis: _Block, beside: set[str], here: str) -> None:
+    """Point an AXIS_DESCR's AXIS_PTS_REF at the component of this structure
+    it names, where it names one, by its full name."""
+    for at, item in enumerate(axis.items[:-1]):
+        if item == "AXIS_PTS_REF" and not isinstance(item, _Text):
+            if str(target := axis.items[at + 1]) in beside:
+                axis.items[at + 1] = f"{here}.{target}"
+
+
+def _after_fields(block: _Block, count: int) -> list:
+    """Its items after the first ``count`` fields: its keywords and blocks."""
+    seen = 0
+    for at, item in enumerate(block.items):
+        if seen == count:
+            return list(block.items[at:])
+        if not isinstance(item, _Block):
+            seen += 1
+    return []
+
+
+def _without(items: list, keyword: str, most: int) -> list:
+    """The items without a keyword and the numbers after it."""
+    kept, skipping = [], 0
+    for item in items:
+        if skipping and not isinstance(item, (_Block, _Text)) and str(item).isdigit():
+            skipping -= 1
+            continue
+        skipping = 0
+        if item == keyword and not isinstance(item, _Text):
+            skipping = most
+            continue
+        kept.append(item)
+    return kept
+
+
+#: An INSTANCE's keywords and blocks that each part made of it takes with it.
+_KEPT = {"ECU_ADDRESS_EXTENSION": 1, "BYTE_ORDER": 1, "READ_ONLY": 0, "LAYOUT": 1}
+
+
+def _kept(instance: _Block) -> list:
+    kept: list = []
+    for keyword, count in _KEPT.items():
+        if keyword == "READ_ONLY" and instance.has(keyword):
+            kept.append(keyword)
+        elif count and (value := instance.after(keyword, count)):
+            kept += [keyword, *value]
+    kept += instance.blocks("IF_DATA")
+    return kept
+
+
+def _overwritten(block: _Block | None) -> dict:
+    """What an OVERWRITE changes: CONVERSION, LIMITS and INPUT_QUANTITY in
+    place, FORMAT and PHYS_UNIT as keywords that come before the type's."""
+    if block is None:
+        return {}
+    changed: dict = {"keywords": []}
+    if conversion := block.after("CONVERSION"):
+        changed["CONVERSION"] = conversion[0]
+    if limits := block.after("LIMITS", 2):
+        changed["LIMITS"] = list(limits)
+    if quantity := block.after("INPUT_QUANTITY"):
+        changed["INPUT_QUANTITY"] = quantity[0]
+    for keyword in ("FORMAT", "PHYS_UNIT"):
+        if value := block.after(keyword):
+            changed["keywords"] += [keyword, value[0]]
+    return changed
+
+
+def _numbered_axes(items: list) -> list[tuple[int, object]]:
+    """The items, each AXIS_DESCR numbered from 1 in the order given."""
+    numbered, axis = [], 0
+    for item in items:
+        if isinstance(item, _Block) and item.kind == "AXIS_DESCR":
+            axis += 1
+            numbered.append((axis, item))
+        else:
+            numbered.append((0, item))
+    return numbered
+
+
+def _axis_overwritten(item, number: int, name: str, overwrites: dict) -> object:
+    """An AXIS_DESCR with what the instance's OVERWRITE of it changes:
+    ``Attribute InputQuantity Conversion MaxAxisPoints Lower Upper``."""
+    if not number:
+        return item
+    if (block := overwrites.get((name, number))) is None:
+        # Its own copy: the type's is shared by every instance of it.
+        return _Block("AXIS_DESCR", list(item.items))
+    changed = _overwritten(block)
+    fields = item.fields()
+    if len(fields) < 6:
+        return item
+    head = [
+        fields[0],
+        changed.get("INPUT_QUANTITY", fields[1]),
+        changed.get("CONVERSION", fields[2]),
+        fields[3],
+        *changed.get("LIMITS", fields[4:6]),
+    ]
+    return _Block("AXIS_DESCR", [*head, *changed["keywords"], *_after_fields(item, 6)])
 
 
 # --- the blocks this reader knows ------------------------------------------------------------

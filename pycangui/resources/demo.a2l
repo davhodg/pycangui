@@ -213,13 +213,30 @@ ASAP2_VERSION 1 60
     NUMBER 16
 /end CHARACTERISTIC
 
+/* A structure, as A2L 1.7 writes one: a TYPEDEF for each type and an
+   INSTANCE at an address. Its parts are Limits.speed and Limits.idle -- the
+   same memory as SpeedLimit and IdleTarget, so a change to one shows in the
+   other. */
+/begin TYPEDEF_CHARACTERISTIC T_Rpm "an engine speed" VALUE RL_UWORD 0 rpm_conv 0 8000
+/end TYPEDEF_CHARACTERISTIC
+
+/begin TYPEDEF_STRUCTURE T_Limits "engine speed limits" 4
+    /begin STRUCTURE_COMPONENT speed T_Rpm 0
+    /end STRUCTURE_COMPONENT
+    /begin STRUCTURE_COMPONENT idle T_Rpm 2
+    /end STRUCTURE_COMPONENT
+/end TYPEDEF_STRUCTURE
+
+/begin INSTANCE Limits "Engine speed limits, as a structure" T_Limits 0x2000
+/end INSTANCE
+
 /* How the file sorts its parameters: groups, one inside another, and a
    function. The XCP pane's Group box shows one at a time. */
 /begin GROUP Engine "The engine"
     ROOT
     /begin REF_MEASUREMENT EngineSpeed CoolantTemp
     /end REF_MEASUREMENT
-    /begin REF_CHARACTERISTIC SpeedLimit
+    /begin REF_CHARACTERISTIC SpeedLimit Limits
     /end REF_CHARACTERISTIC
     /begin SUB_GROUP Idle Ignition
     /end SUB_GROUP

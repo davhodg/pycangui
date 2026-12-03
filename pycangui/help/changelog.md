@@ -13,6 +13,7 @@ since the last version, and comes out in the next one.
 
 - Plugin API 4: failures listed in one dialog once a batch is over, pycangui's message boxes and file dialogs, a plugin's own pane by name, and being told the bus went.
 - DAQ lists, for XCP (dynamic or static) and CCP: a measurement's *Rate* is polled or one of the ECU's events, or every so many times it happens, and the ECU sends it, with its own timestamps over XCP. Both demo slaves have them.
+- A2L structures (`TYPEDEF` and `INSTANCE`, from A2L 1.7): each part listed and read as a measurement, characteristic or axis of its own.
 
 ### Changed
 

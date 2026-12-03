@@ -21,8 +21,9 @@ from pycangui.xcp.manager import XcpManager
 
 def test_a2l_parsing():
     a2l = A2l.load(str(resources.path("demo.a2l")))
-    # Two values, a curve, a map, the axis points the map shares, and text.
-    assert len(a2l.measurements()) == 3 and len(a2l.characteristics()) == 6
+    # Two values, a curve, a map, the axis points the map shares, text, and a
+    # structure's two values.
+    assert len(a2l.measurements()) == 3 and len(a2l.characteristics()) == 8
     speed = a2l.parameters["EngineSpeed"]
     assert speed.datatype == "UWORD" and speed.address == 0x1000 and speed.unit == "rpm"
     assert not speed.writable and speed.upper == 8000
