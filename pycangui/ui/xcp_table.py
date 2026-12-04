@@ -8,24 +8,31 @@ Every cell is one value with a name of its own -- ``IgnitionMap[2][3]``,
 way as one value of an array. A map's values are named ``[x][y]`` whichever
 way round they are stored. The cells of a fixed axis are worked out from the
 file and are not in the slave at all, so they cannot be typed into.
+
+Below the table, the same values as a graph: a curve against its axis, a map
+as a line for each point of its Y axis, an axis of points in order. It is
+drawn again as values arrive, from what the cells hold.
 """
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 
+import pyqtgraph as pg
 from PySide6.QtCore import Qt, QTimer, Slot
 from PySide6.QtWidgets import (
     QDialog,
     QHBoxLayout,
     QLabel,
     QPushButton,
+    QSplitter,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
 )
 
-from pycangui.ui import fonts, icons
+from pycangui.ui import fonts, icons, plot_colours
 from pycangui.xcp.a2l import AXIS_PTS, MAP, Axis, Parameter
 from pycangui.xcp.manager import XcpManager
 
@@ -77,13 +84,30 @@ class TableWindow(QDialog):
         row = QHBoxLayout()
         row.addWidget(self.about, 1)
         row.addWidget(read)
+        self.graph = pg.PlotWidget()
+        self.graph.showGrid(x=True, y=True, alpha=0.3)
+        self.graph.addLegend(offset=(-10, 10))
+        #: The graph's lines, in the order of the Y axis for a map.
+        self.lines: list[pg.PlotDataItem] = []
+        #: What the graph is drawn from: each X point, a value's name or a fixed
+        #: number; and each line's label and its values' names.
+        self._xs: list[str | float] = []
+        self._series: list[tuple[str | float, list[str]]] = []
+        #: What a map's lines are for each point of: its Y axis's quantity.
+        self._y_name = "Y"
+        self.split = split = QSplitter(Qt.Vertical)
+        split.addWidget(self.table)
+        split.addWidget(self.graph)
+        split.setStretchFactor(1, 1)
         layout = QVBoxLayout(self)
         layout.addLayout(row)
-        layout.addWidget(self.table, 1)
+        layout.addWidget(split, 1)
         #: Each value's cell, by the value's name.
         self._cells: dict[str, QTableWidgetItem] = {}
         #: What each value last read as, to put back when a write is not gone through with.
         self._last: dict[str, str] = {}
+        #: And as a number, for the graph.
+        self._numbers: dict[str, float] = {}
         #: The names of the parameters whose reshaping changes this table.
         self._sources: set[str] = {name}
         self._updating = False
@@ -91,10 +115,13 @@ class TableWindow(QDialog):
         # after the last arrives rather than once for each of a hundred.
         self._fit = QTimer(self, singleShot=True, interval=FIT_AFTER_MS)
         self._fit.timeout.connect(self.table.resizeColumnsToContents)
+        self._fit.timeout.connect(self.draw)
+        # The same colours as Signals and Plot, chosen from its View button.
+        plot_colours.Follower(self, self.draw)
         manager.value.connect(self._on_value)
         manager.reshaped.connect(self._on_reshaped)
         self.build()
-        self.resize(640, 320)
+        self.resize(640, 520)
 
     # --- laying it out ------------------------------------------------------------------
     def build(self) -> None:
@@ -102,6 +129,7 @@ class TableWindow(QDialog):
         self._updating = True
         self.table.clear()
         self._cells.clear()
+        self._xs, self._series = [], []
         a2l = self.manager.a2l
         table = a2l.find(self.name) if a2l is not None else None
         if table is None or not table.sizes:
@@ -109,6 +137,7 @@ class TableWindow(QDialog):
             self.table.setColumnCount(0)
             self.about.setText(table.unreadable if table and table.unreadable else NOT_READ_YET)
             self._updating = False
+            self.draw()
             return
         self._sources = {self.name} | {a.points for a in table.axes if a.points}
         # Which value is which is in the axes, not in a count from 1.
@@ -122,6 +151,16 @@ class TableWindow(QDialog):
             self._curve(table)
         self.table.resizeColumnsToContents()
         self._updating = False
+        self._fit_table()
+        self.draw()
+
+    def _fit_table(self) -> None:
+        """The table as tall as its rows, up to half the window: the graph the rest."""
+        frame = 2 * self.table.frameWidth()
+        header = self.table.horizontalScrollBar().sizeHint().height()
+        wanted = self.table.verticalHeader().length() + frame + header
+        total = max(sum(self.split.sizes()), self.height())
+        self.split.setSizes([min(wanted, total // 2), max(total - wanted, total // 2)])
 
     def _axis_points(self, table: Parameter) -> None:
         count = table.sizes[0]
@@ -131,6 +170,9 @@ class TableWindow(QDialog):
         for i in range(count):
             self.table.setItem(0, i, self._value(f"{table.name}[{i}]"))
         self.about.setText(f"{count} axis points, shared by the curves and maps that name them.")
+        self._xs = [float(i) for i in range(count)]
+        self._series = [(table.name, [f"{table.name}[{i}]" for i in range(count)])]
+        self._label_graph("point", _with_unit(table.name, table.unit))
 
     def _curve(self, table: Parameter) -> None:
         x = table.axes[0]
@@ -142,6 +184,9 @@ class TableWindow(QDialog):
             self.table.setItem(0, i, self._axis_cell(x, i))
             self.table.setItem(1, i, self._value(f"{table.name}[{i}]"))
         self.about.setText(f"{count} points against {_axis_name(x)}.")
+        self._xs = [self._axis_point(x, i) for i in range(count)]
+        self._series = [(table.name, [f"{table.name}[{i}]" for i in range(count)])]
+        self._label_graph(_axis_name(x), _with_unit(table.name, table.unit))
 
     def _map(self, table: Parameter) -> None:
         x, y = table.axes
@@ -162,6 +207,66 @@ class TableWindow(QDialog):
         self.about.setText(
             f"{across} by {down}: {_axis_name(x)} across the top, {_axis_name(y)} down the side."
         )
+        # A line for each point of the Y axis, against the X axis.
+        self._xs = [self._axis_point(x, i) for i in range(across)]
+        self._series = [
+            (self._axis_point(y, j), [f"{table.name}[{i}][{j}]" for i in range(across)])
+            for j in range(down)
+        ]
+        self._label_graph(_axis_name(x), _with_unit(table.name, table.unit))
+        self._y_name = y.input if y.input != "NO_INPUT_QUANTITY" else "Y"
+
+    # --- the graph ----------------------------------------------------------------------
+    @staticmethod
+    def _axis_point(axis: Axis, index: int) -> str | float:
+        """An axis point for the graph: the name of the value it is read as,
+        or a fixed axis's number."""
+        if axis.points:
+            return f"{axis.points}[{index}]"
+        raw = axis.fixed[index]
+        return axis.conversion.to_phys(raw) if axis.conversion else raw
+
+    def _label_graph(self, bottom: str, left: str) -> None:
+        self.graph.setLabel("bottom", bottom)
+        self.graph.setLabel("left", left)
+
+    def _number(self, point: str | float) -> float:
+        if isinstance(point, str):
+            return self._numbers.get(point, math.nan)
+        return float(point)
+
+    def draw(self) -> None:
+        """The graph from the values as they now are; a point not read yet is a gap."""
+        scheme = plot_colours.scheme_for(self)
+        plot_colours.paint(self.graph, scheme)
+        item = self.graph.getPlotItem()
+        for line in self.lines:
+            item.removeItem(line)
+        self.lines = []
+        xs = [self._number(x) for x in self._xs]
+        several = len(self._series) > 1
+        for index, (label, names) in enumerate(self._series):
+            colour = scheme.curve(index)
+            if several:
+                at = self._number(label)
+                shown = f"{at:g}" if math.isfinite(at) else "?"
+                label = f"{self._y_name} = {shown}"
+            ys = [self._numbers.get(name, math.nan) for name in names]
+            pairs = [(a, b) for a, b in zip(xs, ys, strict=False) if math.isfinite(a + b)]
+            # Nothing read yet is nothing drawn, rather than a line of gaps.
+            line = self.graph.plot(
+                xs if pairs else [],
+                ys if pairs else [],
+                pen=pg.mkPen(colour, width=2),
+                symbol="o",
+                symbolSize=6,
+                symbolPen=colour,
+                symbolBrush=colour,
+                connect="finite",
+                # A legend only where there is more than one line to tell apart.
+                name=label if several else None,
+            )
+            self.lines.append(line)
 
     @staticmethod
     def _axis_label(axis: Axis) -> str:
@@ -198,11 +303,14 @@ class TableWindow(QDialog):
     def _on_value(self, name: str, value: float) -> None:
         shown = self.manager.shown(name, value)
         self._last[name] = shown
+        self._numbers[name] = value
         if (item := self._cells.get(name)) is not None:
             was, self._updating = self._updating, True
             item.setText(shown)
             self._updating = was
             self._fit.start()
+        elif name in self._xs:
+            self._fit.start()  # a shared axis's point, which this graph is drawn against
 
     @Slot(str)
     def _on_reshaped(self, name: str) -> None:

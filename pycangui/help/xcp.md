@@ -383,6 +383,12 @@ to read, write or plot one value from it. A map's values are named `[x][y]` --
 round they are stored, and a curve's own axis points are `IdleCurve:x[0]`
 onwards, which are written the same way.
 
+Below the table is a graph of the same values: a curve against its axis, a
+map as a line for each point of its Y axis (the legend says which), and an
+AXIS_PTS as its points in order. It is drawn again as values are read or
+written, in the colours chosen for Signals and Plot, and a point not read yet
+is left out. Drag the bar between the two to give either more room.
+
 Where everything is comes from the **record layout**, which lists the parts in
 order: the number of axis points, the points, the values, and anything else a
 generator keeps there. Each part starts after the one before it, moved on to
