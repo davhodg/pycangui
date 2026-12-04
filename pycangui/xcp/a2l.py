@@ -367,6 +367,8 @@ class Axis:
     phys_unit: str = ""
     #: For a CURVE_AXIS or RES_AXIS: the curve or AXIS_PTS that normalises it.
     normalised_by: str = ""
+    #: DEPOSIT DIFFERENCE: its points stored as differences. See Parameter.
+    differences: bool = False
 
     @property
     def unit(self) -> str:
@@ -442,6 +444,11 @@ class Parameter:
     #: use measuring it faster. None where the file does not say, or says
     #: it is not by time (an angle, when it changes).
     refresh: float | None = None
+    #: Axis points stored as differences (DEPOSIT DIFFERENCE): each is what
+    #: the point is more than the one before, the first more than nothing,
+    #: so a point is the sum of those up to it -- and one changed changes the
+    #: next one's difference too, or every point after it would move.
+    differences: bool = False
 
     @property
     def readable(self) -> bool:
@@ -788,6 +795,7 @@ class A2l:
                     written=(n,),
                     own_decimals=axis.own_decimals,
                     phys_unit=axis.phys_unit,
+                    differences=axis.differences,
                 )
                 if table.shape != AXIS_PTS:
                     self._axes[points_name] = points
@@ -1151,8 +1159,12 @@ class A2l:
             axis.conversion = Conversion(axis.conversion.name, unit="raw", exact=False)
         if axis.attribute not in READ_AXES:
             return axis, f"its {letter} axis is a {axis.attribute}, which is not read"
-        if (deposit := block.after("DEPOSIT")) and deposit[0] == "DIFFERENCE":
-            return axis, f"its {letter} axis is stored as differences, which are not read"
+        # Only an axis whose points are in the record can be stored as
+        # differences: a shared axis's DEPOSIT is its AXIS_PTS's, and a fixed
+        # or normalised one has no points stored at all.
+        deposit = block.after("DEPOSIT")
+        axis.differences = bool(deposit) and deposit[0] == "DIFFERENCE"
+        axis.differences = axis.differences and axis.attribute == "STD_AXIS"
         if axis.attribute == "STD_AXIS":
             if layout.part("AXIS_PTS", letter) is None:
                 return axis, f"its record layout has no axis points for its {letter} axis"
@@ -1255,13 +1267,18 @@ class A2l:
             )
         elif (part := layout.part("AXIS_PTS", "X")) is None:
             parameter.unreadable = f"its record layout, {f[4]}, holds no axis points"
-        elif (deposit := block.after("DEPOSIT")) and deposit[0] == "DIFFERENCE":
-            parameter.unreadable = "it is stored as differences, which are not read"
         else:
+            if (deposit := block.after("DEPOSIT")) and deposit[0] == "DIFFERENCE":
+                parameter.differences = True
+                parameter.axes = (replace(parameter.axes[0], differences=True),)
             parameter.datatype = part.datatype
             if "X" in layout.fixed_counts:
-                parameter.axes = (replace(axis, count=layout.fixed_counts["X"]),)
+                parameter.axes = (replace(parameter.axes[0], count=layout.fixed_counts["X"]),)
             self._place(parameter, layout)
+            # Laid out already, as a new object: that one, or the one read
+            # here would go back over it, and an AXIS_PTS no curve uses was
+            # read as its first point alone.
+            return self.parameters.get(parameter.name, parameter)
         return parameter
 
     def _place(self, parameter: Parameter, layout: layouts.Layout) -> None:

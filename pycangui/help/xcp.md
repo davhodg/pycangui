@@ -415,10 +415,17 @@ input each place stands for is in the normalising curve, which is read and
 shown as a curve of its own. The demo's `IdleTrim` is one, normalised by
 `IdleTrimPlace`. The rescale pairs themselves are not read.
 
+Axis points stored as differences (`DEPOSIT DIFFERENCE`, on an `AXIS_PTS` or
+on an axis kept with its curve) are each what the point is more than the one
+before, the first more than nothing: they are added up as they are read, and
+shown as the points they make. Writing one point also changes the next one's
+difference, so that the points after it stay where they were. One point is not
+measured on its own, since what is stored there is only its difference.
+
 ## What is not read
 
-Listed, in grey, and not read: three-dimensional maps, an axis stored
-as differences, the rescale pairs of a `RES_AXIS`, a part of a
+Listed, in grey, and not read: three-dimensional maps, the rescale
+pairs of a `RES_AXIS`, a part of a
 record reached through a pointer, arrays of more than 4,096 values, a
 measurement the file gives no address, and a characteristic whose record
 layout is missing. They are listed so that

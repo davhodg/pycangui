@@ -636,14 +636,57 @@ class XcpManager(QObject):
         mask only its own bits -- the rest of the stored value is somebody
         else's, and is read first so that it can be put back."""
         raw = param.conversion.to_raw(phys) if param.conversion else phys
+        if param.differences and param.element_of:
+            self._write_difference(param, raw)
+            return
         if (mask := _mask(param)) is not None:
             kept = int(self._read_raw(param)) & ~mask
             raw = kept | ((round(raw) << _shift(mask)) & mask)
         data = encode_value(raw, param.datatype, self._big_endian(param))
         self.engine.write(param.address, data, **_space(param))
 
+    def _write_difference(self, point: Parameter, raw: float) -> None:
+        """An axis point stored as a difference from the one before: its own
+        difference is what it is more than that one, and the next point's is
+        made up again so that it, and every point after it, stays where it was.
+        Both are worked out before either is written: one that does not fit
+        its type leaves the axis as it was."""
+        each = self._points_of(point)
+        stored = [self._read_raw(p) for p in each[: point.index + 2]]
+        before = sum(stored[: point.index])
+        changes = [(point, raw - before)]
+        if point.index + 1 < len(each):
+            after = before + stored[point.index] + stored[point.index + 1]
+            changes.append((each[point.index + 1], after - raw))
+        data = [encode_value(d, p.datatype, self._big_endian(p)) for p, d in changes]
+        for (p, _d), bytes_ in zip(changes, data, strict=True):
+            self.engine.write(p.address, bytes_, **_space(p))
+
+    def _points_of(self, point: Parameter) -> list[Parameter]:
+        """All the points of the axis one point is of, in order."""
+        holder = self.a2l.find(point.element_of)
+        return self.a2l.elements(holder) or [holder]
+
     def _read_value(self, param: Parameter) -> float:
+        if param.differences and param.element_of:
+            # The sum of the differences up to it, then converted: a
+            # conversion with an offset would count it once for each.
+            each = self._points_of(param)[: param.index + 1]
+            return self._phys(param, sum(self._read_raw(p) for p in each))
         return self._phys(param, self._read_raw(param))
+
+    def _read_values(self, holder: Parameter) -> list[tuple[Parameter, float]]:
+        """Each value of a table, an axis or an array, physical, with what it
+        is of: axis points stored as differences added up as they go, rather
+        than each read again from the first."""
+        each = self.a2l.elements(holder) or [holder]
+        if not holder.differences:
+            return [(p, self._read_value(p)) for p in each]
+        found, total = [], 0.0
+        for p in each:
+            total += self._read_raw(p)
+            found.append((p, self._phys(p, total)))
+        return found
 
     def _phys(self, param: Parameter, raw: float) -> float:
         """A stored value as the A2L says to show it: masked, then converted."""
@@ -819,10 +862,10 @@ class XcpManager(QObject):
             for axis in resolved.axes:
                 holder = a2l.find(axis.points) if axis.points else None
                 if holder is not None and holder.name != resolved.name:
-                    for element in a2l.elements(holder) or [holder]:
-                        self.value.emit(element.name, self._read_value(element))
-            for element in a2l.elements(resolved) or [resolved]:
-                self.value.emit(element.name, self._read_value(element))
+                    for element, phys in self._read_values(holder):
+                        self.value.emit(element.name, phys)
+            for element, phys in self._read_values(resolved):
+                self.value.emit(element.name, phys)
             shape = " by ".join(str(size) for size in resolved.sizes)
             return f"{table.name} read: {shape} values"
 
@@ -1022,6 +1065,8 @@ class XcpManager(QObject):
         param = self.a2l.find(name) if self.a2l else None
         if param is None or not param.readable or param.is_array or param.is_table or param.is_text:
             return  # one of an array's values is plotted, not the row of them
+        if param.differences:
+            return  # an axis point stored as a difference is not a value on its own
         if on:
             self._polled[name] = param
             if self._connected and not self._poll_timer.isActive():

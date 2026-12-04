@@ -371,3 +371,64 @@ def test_connecting_asks_the_slave_for_its_a2l_and_takes_the_a2ls_timeouts(demo)
         assert manager.engine.timeouts["T7"] == pytest.approx(0.2)
     else:
         assert manager.slave_id == "", "CCP has no GET_ID, and connecting goes on without it"
+
+
+#: The demo's A2L with axes stored as differences, at memory the demo leaves free.
+DIFFERENCES = """
+/begin RECORD_LAYOUT RL_DIFF_AXIS AXIS_PTS_X 1 SWORD INDEX_INCR DIRECT /end RECORD_LAYOUT
+/begin AXIS_PTS StepAxis "" 0x2700 CoolantTemp RL_DIFF_AXIS 0 NO_COMPU_METHOD 4 -100 300
+    DEPOSIT DIFFERENCE
+/end AXIS_PTS
+/begin RECORD_LAYOUT RL_DIFF_CURVE
+    FIX_NO_AXIS_PTS_X 3 AXIS_PTS_X 1 SWORD INDEX_INCR DIRECT FNC_VALUES 2 UBYTE COLUMN_DIR DIRECT
+/end RECORD_LAYOUT
+/begin CHARACTERISTIC StepCurve "" CURVE 0x2720 RL_DIFF_CURVE 0 NO_COMPU_METHOD 0 255
+    /begin AXIS_DESCR STD_AXIS CoolantTemp NO_COMPU_METHOD 3 -100 300 DEPOSIT DIFFERENCE
+    /end AXIS_DESCR
+/end CHARACTERISTIC
+"""
+
+
+@pytest.fixture
+def stepped(demo, tmp_path):
+    manager, slave, values, order = demo
+    text = resources.path("demo.a2l").read_text(encoding="utf-8")
+    at = text.rindex("/end MODULE")
+    path = tmp_path / "stepped.a2l"
+    path.write_text(text[:at] + DIFFERENCES + text[at:], encoding="utf-8")
+    manager.load_a2l(str(path))
+    struct.pack_into(f"{order}4h", slave.memory, 0x2700, -20, 30, 30, 40)
+    struct.pack_into(f"{order}3h", slave.memory, 0x2720, 0, 50, 50)
+    return manager, slave, values, order
+
+
+def read(manager, values, name, last):
+    values.pop(last, None)
+    manager.read(name)
+    wait_until(lambda: last in values)
+
+
+def test_axis_points_stored_as_differences_are_read_as_their_sums(stepped):
+    manager, _slave, values, _order = stepped
+    read(manager, values, "StepAxis", "StepAxis[3]")
+    assert [values[f"StepAxis[{i}]"] for i in range(4)] == [-20, 10, 40, 80]
+    read(manager, values, "StepCurve", "StepCurve[2]")
+    assert [values[f"StepCurve:x[{i}]"] for i in range(3)] == [0, 50, 100]
+    read(manager, values, "StepAxis[2]", "StepAxis[2]")
+    assert values["StepAxis[2]"] == 40, "one point on its own: the sum up to it"
+
+
+def test_a_point_written_leaves_the_points_after_it_where_they_were(stepped):
+    manager, slave, values, order = stepped
+    manager.unlock(0x01)
+    manager.write("StepAxis[1]", "20")
+    manager.write("StepAxis[3]", "90")  # the last: nothing after it to keep
+    read(manager, values, "StepAxis", "StepAxis[3]")
+    assert [values[f"StepAxis[{i}]"] for i in range(4)] == [-20, 20, 40, 90]
+    assert struct.unpack_from(f"{order}4h", slave.memory, 0x2700) == (-20, 40, 20, 50)
+
+
+def test_a_point_stored_as_a_difference_is_not_measured_on_its_own(stepped):
+    manager, *_ = stepped
+    manager.set_polled("StepAxis[2]", True)
+    assert manager.polled == []

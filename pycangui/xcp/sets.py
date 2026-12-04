@@ -83,11 +83,11 @@ def _read_table(m: XcpManager, param: Parameter, e: Entry) -> Entry:
         raise ValueError(table.unreadable)
     if table.shape == AXIS_PTS:
         e.kind = AXIS
-        e.values = [m._read_value(each) for each in m.a2l.elements(table) or [table]]
+        e.values = [phys for _each, phys in m._read_values(table)]
         e.sizes, e.axis_units, e.unit = (len(e.values),), (table.unit,), ""
         return e
     e.kind = CURVE if len(table.axes) == 1 else MAP
-    e.values = [m._read_value(each) for each in m.a2l.elements(table) or [table]]
+    e.values = [phys for _each, phys in m._read_values(table)]
     e.sizes = tuple(table.sizes) or (len(e.values),)
     e.axes = tuple(_points(m, axis) for axis in table.axes)
     e.axis_kinds = tuple(_AXIS_KINDS.get(a.attribute, "") for a in table.axes)
@@ -103,7 +103,7 @@ def _points(m: XcpManager, axis) -> tuple[float, ...]:
     holder = m.a2l.find(axis.points) if axis.points else None
     if holder is None:
         return ()
-    return tuple(m._read_value(each) for each in m.a2l.elements(holder) or [holder])
+    return tuple(phys for _each, phys in m._read_values(holder))
 
 
 def write_set(

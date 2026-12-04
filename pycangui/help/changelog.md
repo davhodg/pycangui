@@ -18,6 +18,7 @@ since the last version, and comes out in the next one.
 - Calibration sets in DCM: the characteristics the XCP pane shows saved from the ECU, loaded back into it, or compared with it.
 - A measurement's `MAX_REFRESH` in the A2L sets the DAQ rate it starts on, where the A2L ties it to no event.
 - Curves and maps with a `CURVE_AXIS` or `RES_AXIS` are read, against their places along the table; the demo has one.
+- Axis points stored as differences (`DEPOSIT DIFFERENCE`) are read as the points they add up to, and one written keeps the points after it.
 
 ### Changed
 
@@ -25,6 +26,7 @@ since the last version, and comes out in the next one.
 
 ### Fixed
 
+- An A2L `AXIS_PTS` that no curve or map uses is read as all its points, not its first alone.
 - Detaching a pane that is already floating keeps it where it is, at its size.
 - Installing a plugin, or *Reload plugins*, no longer closes the other plugins' panes or docks them on the right: they stay open and where they were, renamed and second panes included.
 
