@@ -86,6 +86,8 @@ def test_every_kind_of_characteristic_is_saved(stack):
     assert ignition.axis_names[0] == "SpeedAxis"
     assert ignition.axes[0] == tuple(read.entries["SpeedAxis"].values)
     assert len(ignition.values) == len(ignition.axes[0]) * len(ignition.axes[1])
+    trim = read.entries["IdleTrim"]
+    assert trim.kind == CURVE and trim.axes[0] == (0, 1, 2, 3), "against its places"
 
 
 def test_only_those_asked_for(stack):
@@ -188,6 +190,8 @@ def test_the_pane_saves_what_the_list_shows(stack):
     assert set(calset.from_dcm(path.read_text(encoding="utf-8")).entries) == {
         "IdleTarget",
         "IdleCurve",
+        "IdleTrimPlace",
+        "IdleTrim",
         "Limits.idle",
     }
 

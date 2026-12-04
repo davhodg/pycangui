@@ -22,7 +22,15 @@ if TYPE_CHECKING:
     from pycangui.xcp.manager import XcpManager
 
 #: How each kind of axis is kept, as a set says it.
-_AXIS_KINDS = {"STD_AXIS": "", "FIX_AXIS": "FIX", "COM_AXIS": "COM"}
+#: A CURVE_AXIS's or RES_AXIS's places along the table are fixed as a
+#: FIX_AXIS's points are: the slave keeps none.
+_AXIS_KINDS = {
+    "STD_AXIS": "",
+    "FIX_AXIS": "FIX",
+    "COM_AXIS": "COM",
+    "CURVE_AXIS": "FIX",
+    "RES_AXIS": "FIX",
+}
 
 #: Called after each characteristic with how many are done and of how many.
 Step = Callable[[int, int], None]

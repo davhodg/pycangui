@@ -96,3 +96,16 @@ def test_a_value_written_is_drawn_again(manager):
 def test_before_anything_is_read_there_is_nothing_drawn(manager):
     window = TableWindow(manager, "IgnitionMap", lambda _name, _text: True)
     assert not any(drawn(line) for line in window.lines)
+
+
+def test_a_curve_normalised_by_another_is_drawn_against_its_places(manager):
+    """The demo's IdleTrim is a CURVE_AXIS: it keeps no points, and is read
+    and drawn against its places along the table, which IdleTrimPlace turns
+    a coolant temperature into."""
+    window = opened(manager, "IdleTrim")
+    x, y = window.lines[0].getData()
+    assert list(x) == [0, 1, 2, 3]
+    assert list(y) == list(xcp_slave.IDLE_TRIMS)
+    normalising = opened(manager, "IdleTrimPlace")
+    _temps, places = normalising.lines[0].getData()
+    assert list(places) == [p / 100 for p in xcp_slave.TRIM_PLACES]

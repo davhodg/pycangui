@@ -75,8 +75,38 @@ FILE = """
       /begin FIX_AXIS_PAR_LIST 5 7 /end FIX_AXIS_PAR_LIST
     /end AXIS_DESCR
   /end CHARACTERISTIC
+  /begin RECORD_LAYOUT RL_RESCALE
+    NO_RESCALE_X 1 UBYTE AXIS_RESCALE_X 2 UBYTE 3 INDEX_INCR DIRECT
+  /end RECORD_LAYOUT
+  /begin RECORD_LAYOUT RL_COUNTED_VALUES
+    NO_AXIS_PTS_X 1 UBYTE FNC_VALUES 2 UBYTE COLUMN_DIR DIRECT
+  /end RECORD_LAYOUT
+  /begin AXIS_PTS Rescale "" 0x780 Speed RL_RESCALE 0 NO_COMPU_METHOD 3 0 255 /end AXIS_PTS
+
   /begin CHARACTERISTIC Rescaled "" CURVE 0x800 RL_COLUMNS 0 NO_COMPU_METHOD 0 255
+    /begin AXIS_DESCR RES_AXIS Speed NO_COMPU_METHOD 4 0 9000 AXIS_PTS_REF Rescale /end AXIS_DESCR
+  /end CHARACTERISTIC
+  /begin CHARACTERISTIC NoRescale "" CURVE 0x820 RL_COLUMNS 0 NO_COMPU_METHOD 0 255
     /begin AXIS_DESCR RES_AXIS Speed NO_COMPU_METHOD 4 0 9000 /end AXIS_DESCR
+  /end CHARACTERISTIC
+  /begin CHARACTERISTIC Normalised "" MAP 0x840 RL_ROWS 0 half 0 100
+    /begin AXIS_DESCR CURVE_AXIS NO_INPUT_QUANTITY NO_COMPU_METHOD 3 0 0
+      CURVE_AXIS_REF SpeedNorm
+    /end AXIS_DESCR
+    /begin AXIS_DESCR FIX_AXIS Load NO_COMPU_METHOD 2 0 100 FIX_AXIS_PAR 10 2 2 /end AXIS_DESCR
+  /end CHARACTERISTIC
+  /begin CHARACTERISTIC NormalisedCounted "" CURVE 0x860 RL_COUNTED_VALUES 0 NO_COMPU_METHOD 0 255
+    /begin AXIS_DESCR CURVE_AXIS NO_INPUT_QUANTITY NO_COMPU_METHOD 6 0 0
+      CURVE_AXIS_REF SpeedNorm
+    /end AXIS_DESCR
+  /end CHARACTERISTIC
+  /begin CHARACTERISTIC NormalisedByNothing "" CURVE 0x880 RL_COLUMNS 0 NO_COMPU_METHOD 0 255
+    /begin AXIS_DESCR CURVE_AXIS NO_INPUT_QUANTITY NO_COMPU_METHOD 3 0 0
+      CURVE_AXIS_REF Elsewhere
+    /end AXIS_DESCR
+  /end CHARACTERISTIC
+  /begin CHARACTERISTIC SpeedNorm "" CURVE 0x8A0 RL_FIXED_CURVE 0 NO_COMPU_METHOD 0 2
+    /begin AXIS_DESCR STD_AXIS Speed NO_COMPU_METHOD 4 0 9000 /end AXIS_DESCR
   /end CHARACTERISTIC
   /begin CHARACTERISTIC Pointed "" CURVE 0x900 RL_POINTER 0 NO_COMPU_METHOD 0 255
     /begin AXIS_DESCR FIX_AXIS Speed NO_COMPU_METHOD 2 0 9 FIX_AXIS_PAR_DIST 0 1 2 /end AXIS_DESCR
@@ -176,9 +206,40 @@ def test_a_shared_axis_and_fixed_ones(a2l):
     assert a2l.parameters["Pointed"].unreadable, "values reached through a pointer"
 
 
-@pytest.mark.parametrize("name", ["Rescaled", "Pointed", "CountLast", "Cube"])
+@pytest.mark.parametrize(
+    "name", ["Pointed", "CountLast", "Cube", "NoRescale", "NormalisedByNothing", "Rescale"]
+)
 def test_what_cannot_be_laid_out_says_why(a2l, name):
     assert a2l.parameters[name].unreadable
+
+
+def test_a_curve_normalised_by_a_curve_is_read_against_its_places(a2l):
+    """A CURVE_AXIS keeps no points: the curve it names turns the input into
+    a place along the table, and the table is read against those places."""
+    table = a2l.parameters["Normalised"]
+    assert table.readable, table.unreadable
+    x, y = table.axes
+    assert x.normalised_by == "SpeedNorm", "named before it is defined, and found"
+    assert x.fixed == (0, 1, 2) and x.count == 3, "its MaxAxisPoints"
+    assert x.unit == "" and x.conversion is None
+    assert y.fixed == (10, 14)
+    assert table.sizes == (3, 2) and table.address == 0x840
+    assert a2l.find("Normalised[2][1]").address == 0x840 + 2 * 2 + 1, "a row along x"
+
+
+def test_a_normalised_axis_counted_in_the_slave_gets_its_places_when_read(a2l):
+    curve = a2l.parameters["NormalisedCounted"]
+    assert curve.counted == ("X",)
+    resolved = a2l.resolve("NormalisedCounted", {("NormalisedCounted", "X"): 4})
+    assert resolved.axes[0].fixed == (0, 1, 2, 3)
+    assert resolved.address == 0x861 and resolved.sizes == (4,)
+
+
+def test_a_curve_rescaled_by_rescale_pairs_is_read_against_its_places(a2l):
+    table = a2l.parameters["Rescaled"]
+    assert table.readable, table.unreadable
+    assert table.axes[0].normalised_by == "Rescale"
+    assert table.axes[0].fixed == (0, 1, 2, 3) and table.sizes == (4,)
 
 
 def test_one_value_of_a_map_is_written_like_one_of_an_array(a2l):

@@ -87,7 +87,13 @@ _FORMAT = re.compile(r"%\s*\d*\.(\d+)")
 AXIS_LETTERS = ("X", "Y")
 #: Axes whose points are somewhere this reader goes: in the record, in an
 #: AXIS_PTS of their own, or worked out from numbers in the file.
-READ_AXES = ("STD_AXIS", "COM_AXIS", "FIX_AXIS")
+READ_AXES = ("STD_AXIS", "COM_AXIS", "FIX_AXIS", "CURVE_AXIS", "RES_AXIS")
+#: Axes normalised by something else -- a curve (CURVE_AXIS, by
+#: CURVE_AXIS_REF) or an AXIS_PTS of rescale pairs (RES_AXIS, by
+#: AXIS_PTS_REF) -- that turns the input into a place along the table. The
+#: table's own points are those places, 0 to n - 1, and that is how they are
+#: shown: what input each stands for is the normalising curve's business.
+INDEX_AXES = ("CURVE_AXIS", "RES_AXIS")
 
 #: What ``BYTE_ORDER`` can say, as whether the first byte is the most
 #: significant. MSB_FIRST and BIG_ENDIAN are Motorola order; the standard
@@ -359,9 +365,13 @@ class Axis:
     #: Its own FORMAT and PHYS_UNIT, where it gives them.
     own_decimals: int | None = None
     phys_unit: str = ""
+    #: For a CURVE_AXIS or RES_AXIS: the curve or AXIS_PTS that normalises it.
+    normalised_by: str = ""
 
     @property
     def unit(self) -> str:
+        if self.attribute in INDEX_AXES:
+            return ""  # places along the table, not the input's unit
         return _unit(self.conversion, self.phys_unit)
 
     @property
@@ -782,6 +792,8 @@ class A2l:
                 if table.shape != AXIS_PTS:
                     self._axes[points_name] = points
                 axis = replace(axis, points=points_name, count=n)
+            elif axis.attribute in INDEX_AXES:
+                axis = replace(axis, count=n, fixed=_places_along(n))
             else:
                 axis = replace(axis, count=n)
             axes.append(axis)
@@ -941,6 +953,7 @@ class A2l:
         for name, why in instances.problems.items():
             if (parameter := self.parameters.get(name)) is not None:
                 parameter.unreadable = why
+        self._check_normalising()
         if self.xcp_on_can is None:
             self.xcp_on_can = _xcp_on_can(module)
         if not self.timeouts:
@@ -1145,6 +1158,21 @@ class A2l:
                 return axis, f"its record layout has no axis points for its {letter} axis"
             if letter in layout.fixed_counts:
                 axis.count = layout.fixed_counts[letter]
+        elif axis.attribute in INDEX_AXES:
+            keyword = "CURVE_AXIS_REF" if axis.attribute == "CURVE_AXIS" else "AXIS_PTS_REF"
+            reference = block.after(keyword)
+            if not reference:
+                return axis, f"its {letter} axis is a {axis.attribute} with no {keyword}"
+            # Checked once every characteristic is read: a curve may be
+            # named before it is defined. See _check_normalising.
+            axis.normalised_by = str(reference[0])
+            axis.conversion, axis.own_decimals = None, 0
+            if letter in layout.fixed_counts:
+                axis.count = layout.fixed_counts[letter]
+            elif letter not in layout.counted:
+                axis.count = axis.most
+            if axis.count is not None:
+                axis.fixed = _places_along(axis.count)
         elif axis.attribute == "COM_AXIS":
             reference = block.after("AXIS_PTS_REF")
             shared = self.parameters.get(reference[0]) if reference else None
@@ -1160,6 +1188,25 @@ class A2l:
                 return axis, f"its {letter} axis is fixed, but the file gives no points"
             axis.count = len(axis.fixed)
         return axis, ""
+
+    def _check_normalising(self) -> None:
+        """A CURVE_AXIS names a curve, and a RES_AXIS an AXIS_PTS: a table
+        whose axis names one the file does not have is not read."""
+        wanted = {"CURVE_AXIS": (CURVE, "a curve"), "RES_AXIS": (AXIS_PTS, "an AXIS_PTS")}
+        for table in self.parameters.values():
+            if table.unreadable:
+                continue
+            for axis in table.axes:
+                if axis.attribute not in wanted:
+                    continue
+                shape, what = wanted[axis.attribute]
+                found = self.parameters.get(axis.normalised_by)
+                if found is None or found.shape != shape:
+                    table.unreadable = (
+                        f"its {axis.letter} axis is normalised by {axis.normalised_by}, "
+                        f"which is not {what} in the file"
+                    )
+                    break
 
     def _axis_points(self, block: _Block) -> Parameter | None:
         """``AXIS_PTS Name LongIdentifier Address InputQuantity Deposit MaxDiff
@@ -1201,6 +1248,11 @@ class A2l:
             parameter.unreadable = f"its record layout, {f[4]}, is not in the file"
         elif layout.problem:
             parameter.unreadable = f"its record layout, {f[4]}: {layout.problem}"
+        elif layout.part("AXIS_RESCALE", "X") is not None:
+            parameter.unreadable = (
+                "it holds rescale pairs, for a RES_AXIS, which are not read: "
+                "the tables it rescales are read against their places 0 to n - 1"
+            )
         elif (part := layout.part("AXIS_PTS", "X")) is None:
             parameter.unreadable = f"its record layout, {f[4]}, holds no axis points"
         elif (deposit := block.after("DEPOSIT")) and deposit[0] == "DIFFERENCE":
@@ -1750,6 +1802,11 @@ def _numbers(block: _Block) -> tuple | None:
         str(f[2]) == "TAB_INTP",
         _number(default[0]) if default else None,
     )
+
+
+def _places_along(count: int) -> tuple[float, ...]:
+    """An index axis's points: the places along the table, from 0."""
+    return tuple(float(i) for i in range(count))
 
 
 def _fixed_points(block: _Block) -> tuple[float, ...]:

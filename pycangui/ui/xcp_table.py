@@ -33,7 +33,7 @@ from PySide6.QtWidgets import (
 )
 
 from pycangui.ui import fonts, icons, plot_colours
-from pycangui.xcp.a2l import AXIS_PTS, MAP, Axis, Parameter
+from pycangui.xcp.a2l import AXIS_PTS, INDEX_AXES, MAP, Axis, Parameter
 from pycangui.xcp.manager import XcpManager
 
 ROLE_NAME = Qt.UserRole
@@ -52,6 +52,10 @@ def _with_unit(text: str, unit: str) -> str:
 def _axis_name(axis: Axis) -> str:
     """What an axis is of, with its unit; by its letter where the file names nothing."""
     what = axis.input if axis.input != "NO_INPUT_QUANTITY" else f"the {axis.letter} axis"
+    if axis.attribute in INDEX_AXES:
+        # Places along the table, not values of the input: say what turns
+        # the input into them, rather than let them pass for the input.
+        return f"{what}, place by {axis.normalised_by}"
     return _with_unit(what, axis.unit)
 
 
@@ -282,7 +286,11 @@ class TableWindow(QDialog):
             places = axis.decimals
             item = QTableWidgetItem(f"{phys:.{places}f}" if places is not None else f"{phys:g}")
             item.setFlags(Qt.ItemIsEnabled)
-            item.setToolTip("A fixed axis: the A2L gives these points, and the slave keeps none.")
+            item.setToolTip(
+                f"A place along the table: {axis.normalised_by} turns the input into one."
+                if axis.attribute in INDEX_AXES
+                else "A fixed axis: the A2L gives these points, and the slave keeps none."
+            )
         item.setBackground(self.palette().alternateBase())
         return item
 

@@ -143,7 +143,7 @@ def test_the_pane_shows_one_group_at_a_time(demo):  # noqa: F811
     }
     everything = shown()
     view.group_box.setCurrentIndex(view.group_box.findData("Idle"))
-    assert shown() == {"IdleTarget", "IdleCurve"}
+    assert shown() == {"IdleTarget", "IdleCurve", "IdleTrimPlace", "IdleTrim"}
     view.group_box.setCurrentIndex(view.group_box.findData("Engine"))
     assert shown() == manager.a2l.members("Engine"), "with the groups inside it"
     view.group_box.setCurrentIndex(0)

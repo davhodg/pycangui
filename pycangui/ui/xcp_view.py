@@ -274,6 +274,8 @@ def _about(param) -> str:
                 "STD_AXIS": "its points kept with it",
                 "COM_AXIS": f"its points in {axis.points}",
                 "FIX_AXIS": "fixed points, from the A2L",
+                "CURVE_AXIS": f"places 0 to n - 1, normalised by the curve {axis.normalised_by}",
+                "RES_AXIS": f"places 0 to n - 1, rescaled by {axis.normalised_by}",
             }.get(axis.attribute, axis.attribute)
             lines.append(f"{axis.letter} axis: {axis.input}, {how}")
         lines.append(

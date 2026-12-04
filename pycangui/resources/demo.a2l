@@ -206,6 +206,33 @@ ASAP2_VERSION 1 60
     /end AXIS_DESCR
 /end CHARACTERISTIC
 
+/* A curve normalised by another curve (a CURVE_AXIS): IdleTrimPlace turns
+   the coolant temperature into a place along IdleTrim, which keeps no axis
+   points of its own and is read against those places, 0 to 3. */
+/begin COMPU_METHOD place_conv "a place along a table"
+    LINEAR "%.2f" ""
+    COEFFS_LINEAR 0.01 0
+/end COMPU_METHOD
+
+/begin RECORD_LAYOUT RL_FOUR_POINTS
+    FIX_NO_AXIS_PTS_X 4
+    AXIS_PTS_X 1 SWORD INDEX_INCR DIRECT
+    FNC_VALUES 2 UWORD COLUMN_DIR DIRECT
+/end RECORD_LAYOUT
+
+/begin CHARACTERISTIC IdleTrimPlace "Where along IdleTrim a coolant temperature is"
+    CURVE 0x2500 RL_FOUR_POINTS 0 place_conv 0 3
+    /begin AXIS_DESCR STD_AXIS CoolantTemp NO_COMPU_METHOD 4 -40 215
+    /end AXIS_DESCR
+/end CHARACTERISTIC
+
+/begin CHARACTERISTIC IdleTrim "Idle speed trim, at each place IdleTrimPlace gives"
+    CURVE 0x2600 RL_SBYTE_ROWS 0 rpm_conv -100 100
+    /begin AXIS_DESCR CURVE_AXIS NO_INPUT_QUANTITY NO_COMPU_METHOD 4 0 3
+        CURVE_AXIS_REF IdleTrimPlace
+    /end AXIS_DESCR
+/end CHARACTERISTIC
+
 /* Text: a part number, sixteen bytes, NULs after it. */
 /begin RECORD_LAYOUT RL_TEXT
     FNC_VALUES 1 UBYTE ROW_DIR DIRECT
@@ -246,7 +273,7 @@ ASAP2_VERSION 1 60
 /end GROUP
 
 /begin GROUP Idle "Idle speed"
-    /begin REF_CHARACTERISTIC IdleTarget IdleCurve
+    /begin REF_CHARACTERISTIC IdleTarget IdleCurve IdleTrimPlace IdleTrim
     /end REF_CHARACTERISTIC
 /end GROUP
 

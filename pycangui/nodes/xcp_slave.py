@@ -194,6 +194,14 @@ IDLE_RPM = (1400, 1200, 1000, 900, 850, 850)
 SPEED_AXIS = 0x2200
 SPEEDS = (800, 2000, 3500, 5000, 6500)
 IGNITION_MAP = 0x2300
+#: A curve normalised by another (resources/demo.a2l's IdleTrim, a
+#: CURVE_AXIS): the places along it for four coolant temperatures, in
+#: hundredths, then its four trims in rpm.
+TRIM_PLACE = 0x2500
+TRIM_TEMPS = (-20, 10, 40, 80)
+TRIM_PLACES = (0, 100, 200, 300)
+IDLE_TRIM = 0x2600
+IDLE_TRIMS = (60, 30, 0, -20)
 
 #: The part number, as text where resources/demo.a2l's PartNumber says.
 PART_NUMBER = 0x2400
@@ -230,6 +238,9 @@ def _tables(memory: bytearray, order: str) -> None:
         for speed in range(5):
             degrees = 8 + 6 * speed - 2 * load  # stored in half degrees
             struct.pack_into("b", memory, IGNITION_MAP + 5 * load + speed, degrees * 2)
+    struct.pack_into(f"{order}4h", memory, TRIM_PLACE, *TRIM_TEMPS)
+    struct.pack_into(f"{order}4H", memory, TRIM_PLACE + 8, *TRIM_PLACES)
+    struct.pack_into("4b", memory, IDLE_TRIM, *IDLE_TRIMS)
 
 
 def start(node, *, ctx):

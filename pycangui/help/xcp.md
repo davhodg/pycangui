@@ -406,10 +406,19 @@ slave keeps none. The demo device has one of each: `IdleCurve`, whose number of
 points is in the slave, and `IgnitionMap`, with a shared speed axis and a fixed
 load axis.
 
+An axis normalised by something else -- a `CURVE_AXIS`, by the curve its
+`CURVE_AXIS_REF` names, or a `RES_AXIS`, by the rescale pairs of the
+`AXIS_PTS` its `AXIS_PTS_REF` names -- keeps no points: the ECU turns the
+input into a place along the table, and the table's values are at places 0, 1,
+2 and on. That is what its axis shows, labelled with what normalises it; what
+input each place stands for is in the normalising curve, which is read and
+shown as a curve of its own. The demo's `IdleTrim` is one, normalised by
+`IdleTrimPlace`. The rescale pairs themselves are not read.
+
 ## What is not read
 
-Listed, in grey, and not read: three-dimensional maps, an axis that is
-a `RES_AXIS` or a `CURVE_AXIS` or is stored as differences, a part of a
+Listed, in grey, and not read: three-dimensional maps, an axis stored
+as differences, the rescale pairs of a `RES_AXIS`, a part of a
 record reached through a pointer, arrays of more than 4,096 values, a
 measurement the file gives no address, and a characteristic whose record
 layout is missing. They are listed so that

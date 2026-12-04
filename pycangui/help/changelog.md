@@ -17,6 +17,7 @@ since the last version, and comes out in the next one.
 - A graph below each curve, map and axis table in the XCP pane, drawn from its values as they are read and written.
 - Calibration sets in DCM: the characteristics the XCP pane shows saved from the ECU, loaded back into it, or compared with it.
 - A measurement's `MAX_REFRESH` in the A2L sets the DAQ rate it starts on, where the A2L ties it to no event.
+- Curves and maps with a `CURVE_AXIS` or `RES_AXIS` are read, against their places along the table; the demo has one.
 
 ### Changed
 
