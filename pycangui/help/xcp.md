@@ -62,8 +62,15 @@ command is sent again, up to twice, each time after a SYNCH, which puts the
 slave back to waiting for a command. Where the command moves the slave's
 memory pointer -- UPLOAD, DOWNLOAD, PROGRAM -- the pointer is put back first,
 so a lost answer cannot make a read or a write skip bytes or repeat them. A
-slave that answers ERR_CMD_BUSY is asked again a moment later. The log says
-each time it happens; three silences in a row and the command is given up on.
+slave that answers ERR_CMD_BUSY, or that it cannot reach what was asked for
+just now, is asked again a moment later. The log says each time it happens;
+three silences in a row and the command is given up on.
+
+A slave may send an event at any moment, a command's answer still to come:
+that DAQ has overrun, say, or that it has ended the session. The log says
+which, no more than once a second for the same one, and the command goes on
+waiting for its answer. A DAQ packet flagged as coming after a lost cycle is
+read as any other.
 
 The seed and key are not sent again piece by piece: an unlock that loses an
 answer is started over, with Unlock. Nor is CONNECT, or PROGRAM_RESET, which

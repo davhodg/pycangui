@@ -265,3 +265,65 @@ def test_an_absolute_plan_needs_the_first_pids():
 
 def test_absolute_is_the_default_identification():
     assert DYNAMIC.id_field == ID_ABSOLUTE
+
+
+# --- overload in the PID's top bit --------------------------------------------------------------
+def test_the_processor_says_whether_it_flags_overload_in_the_pid():
+    answer = bytes([0xFF, daq.PROPERTY_DYNAMIC | daq.PROPERTY_OVERLOAD_MSB, 8, 0, 0, 0, 0, 0])
+    assert daq.parse_processor(answer, False).overload_msb
+    assert not daq.parse_processor(bytes([0xFF, 1, 8, 0, 0, 0, 0, 0]), False).overload_msb
+
+
+def test_a_packet_flagged_after_a_lost_cycle_is_still_read():
+    processor = Processor(dynamic=True, max_daq=8, overload_msb=True)
+    the_plan = daq.plan([Measured("a", 0, 2, 0)], processor, 8)
+    decoder = Decoder(the_plan, processor, False, first_pids={0: 5})
+    got = decoder.decode(bytes([0x85]) + b"\x34\x12")
+    assert got is not None and got.values == {"a": b"\x34\x12"}
+    assert decoder.overloads == 1
+    assert decoder.decode(bytes([0x05]) + b"\x35\x12").values == {"a": b"\x35\x12"}
+    assert decoder.overloads == 1
+
+
+def test_a_relative_packet_flagged_after_a_lost_cycle_is_still_read():
+    processor = Processor(
+        dynamic=True, max_daq=8, min_daq=3, id_field=ID_RELATIVE_BYTE, overload_msb=True
+    )
+    the_plan = daq.plan([Measured("a", 0, 2, 0)], processor, 8)
+    decoder = Decoder(the_plan, processor, False)
+    assert decoder.decode(bytes([0x80, 3]) + b"\x34\x12").values == {"a": b"\x34\x12"}
+
+
+def test_without_overload_in_the_pid_its_top_bit_is_not_stripped():
+    the_plan = daq.plan([Measured("a", 0, 1, 0)], DYNAMIC, 8)
+    decoder = Decoder(the_plan, DYNAMIC, False, first_pids={0: 0})
+    assert decoder.decode(bytes([0x80, 1])) is None
+
+
+def test_overload_in_the_pid_leaves_room_for_fewer_odts():
+    processor = Processor(dynamic=True, max_daq=8, overload_msb=True)
+    measured = [Measured(f"m{i}", i * 8, 7, 0) for i in range(200)]
+    the_plan = daq.plan(measured, processor, 8)
+    assert the_plan.odt_count() == daq.OVERLOAD_ODTS
+    assert len(the_plan.refused) == 200 - daq.OVERLOAD_ODTS
+
+
+# --- word-addressed slaves ----------------------------------------------------------------------
+def test_a_word_slaves_largest_entry_is_in_words():
+    processor = Processor(dynamic=True, max_daq=8, max_entry_size=2, granularity=2)
+    the_plan = daq.plan([Measured("a", 0x100, 6, 0)], processor, 8)
+    odt = the_plan.lists[0].odts[0]
+    assert [(e.address, e.size) for e in odt.entries] == [(0x100, 4), (0x104, 2)]
+
+
+def test_a_word_slave_refuses_a_size_that_is_not_whole_words():
+    processor = Processor(dynamic=True, max_daq=8, granularity=2)
+    the_plan = daq.plan([Measured("odd", 0x100, 1, 0)], processor, 8)
+    assert [key for key, _why in the_plan.refused] == ["odd"]
+
+
+# --- event channels ----------------------------------------------------------------------------
+def test_an_events_time_unit_is_its_low_four_bits():
+    # 10 of unit 6 (a millisecond), with the high four bits not the unit's.
+    answer = bytes([0xFF, 0x04, 1, 0, 10, 0xF6, 0])
+    assert daq.parse_event_info(0, answer).period == pytest.approx(0.010)

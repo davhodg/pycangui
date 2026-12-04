@@ -67,11 +67,35 @@ PID_ERR = 0xFE
 PID_EV = 0xFD  # an event packet
 #: The event a slave sends to say a command is taking a while, and to wait.
 EV_CMD_PENDING = 0x05
+#: A service request: the slave asks to be reset, or sends some text.
+PID_SERV = 0xFC
+
+#: What an event packet's second byte says. A slave may send one at any time,
+#: in the middle of a command too: none of them is that command's answer.
+EVENT_CODES = {
+    0x00: "EV_RESUME_MODE",
+    0x01: "EV_CLEAR_DAQ",
+    0x02: "EV_STORE_DAQ",
+    0x03: "EV_STORE_CAL",
+    0x05: "EV_CMD_PENDING",
+    0x06: "EV_DAQ_OVERLOAD",
+    0x07: "EV_SESSION_TERMINATED",
+    0x08: "EV_TIME_SYNC",
+    0x09: "EV_STIM_TIMEOUT",
+    0x0A: "EV_SLEEP",
+    0x0B: "EV_WAKE_UP",
+    0x0C: "EV_ECU_STATE_CHANGE",
+    0xFE: "EV_USER",
+    0xFF: "EV_TRANSPORT",
+}
 
 #: The answer to SYNCH: an error by its packet, and the one that means it worked.
 ERR_CMD_SYNCH = 0x00
 ERR_CMD_BUSY = 0x10
 ERR_CMD_UNKNOWN = 0x20
+#: The slave cannot reach what was asked for just now, and is asked again
+#: later, as for ERR_CMD_BUSY.
+ERR_RESOURCE_TEMPORARY_NOT_ACCESSIBLE = 0x33
 
 ERROR_CODES = {
     0x00: "ERR_CMD_SYNCH",
@@ -92,6 +116,9 @@ ERROR_CODES = {
     0x30: "ERR_MEMORY_OVERFLOW",
     0x31: "ERR_GENERIC",
     0x32: "ERR_VERIFY",
+    0x33: "ERR_RESOURCE_TEMPORARY_NOT_ACCESSIBLE",
+    0x34: "ERR_SUBCMD_UNKNOWN",
+    0x35: "ERR_TIMECORR_STATE_CHANGE",
 }
 
 RESOURCE_CAL = 0x01

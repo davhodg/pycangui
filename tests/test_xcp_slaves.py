@@ -8,12 +8,14 @@ from __future__ import annotations
 import queue
 import struct
 import zlib
+from types import SimpleNamespace
 
+import can
 import pytest
 
-from pycangui.xcp import RESOURCE_CAL, RESOURCE_PGM
+from pycangui.xcp import RESOURCE_CAL, RESOURCE_PGM, daq
 from pycangui.xcp.a2l import A2l
-from pycangui.xcp.engine import DEFAULT_TIMEOUTS, NativeCanEngine
+from pycangui.xcp.engine import DEFAULT_TIMEOUTS, AnswerTap, NativeCanEngine
 
 SEED = bytes(range(0x10, 0x1A))  # ten bytes: more than one frame holds
 KEY = bytes(b ^ 0xFF for b in SEED)
@@ -34,6 +36,10 @@ class FakeSlave:
         #: Commands whose next answer goes missing, and those answered busy once.
         self.lose: list[int] = []
         self.busy: list[int] = []
+        #: The error a busy command is answered with.
+        self.busy_code = 0x10
+        #: Packets sent just before a command's answer, by the command.
+        self.before: dict[int, list[bytes]] = {}
 
     def undo(self) -> None:
         """Put back what the last command did, for a slave that said it was busy."""
@@ -93,6 +99,8 @@ class FakeSlave:
             count = struct.unpack("<I", data[4:8])[0] * g
             crc = zlib.crc32(bytes(self.memory[self.mta : self.mta + count]))
             return bytes([0xFF, 0x09, 0, 0]) + struct.pack("<I", crc)
+        if 0xD3 <= command <= 0xE3:  # the DAQ commands: taken, first PID 0
+            return bytes([0xFF, 0])
         return bytes([0xFE, 0x20])
 
 
@@ -104,15 +112,26 @@ class FakeBus:
     def send(self, can_id, data, extended=False) -> None:
         self.slave.sent.append(bytes(data))
         answer = self.slave.answer(bytes(data))
+        for packet in self.slave.before.pop(data[0], []):
+            self.deliver(packet)
         if data[0] in self.slave.lose:
             self.slave.lose.remove(data[0])  # done, and its answer lost on the way
             return
         if data[0] in self.slave.busy:
             self.slave.busy.remove(data[0])
-            self.engine._responses.put(bytes([0xFE, 0x10]))  # ERR_CMD_BUSY, and nothing done
+            self.deliver(bytes([0xFE, self.slave.busy_code]))  # and nothing done
             self.slave.undo()
             return
-        self.engine._responses.put(answer)
+        self.deliver(answer)
+
+    def deliver(self, data: bytes) -> None:
+        """A packet from the slave, as the bus reader hands it over."""
+        engine = self.engine
+        tap = SimpleNamespace(_engine=engine, _bus=SimpleNamespace(now=lambda: 0.0))
+        message = can.Message(
+            arbitration_id=engine.res_id, data=data, is_extended_id=engine.extended, is_rx=True
+        )
+        AnswerTap.on_message_received(tap, message)
 
 
 def engine_for(slave: FakeSlave) -> NativeCanEngine:
@@ -125,6 +144,8 @@ def engine_for(slave: FakeSlave) -> NativeCanEngine:
     engine.timeouts = {**DEFAULT_TIMEOUTS, "T1": 0.05, "T7": 0.01}
     engine.said = []
     engine.on_recover = engine.said.append
+    engine.on_daq = None
+    engine._events_said = {}
     return engine
 
 
@@ -285,6 +306,65 @@ def test_a_busy_slave_is_asked_again():
     slave.busy.append(0xF0)
     engine.write(0x300, b"xy")
     assert bytes(slave.memory[0x300:0x302]) == b"xy"
+
+
+def test_a_slave_that_cannot_reach_it_just_now_is_asked_again():
+    slave = FakeSlave()
+    engine = engine_for(slave)
+    engine.connect()
+    slave.busy.append(0xF0)
+    slave.busy_code = 0x33  # ERR_RESOURCE_TEMPORARY_NOT_ACCESSIBLE
+    engine.write(0x300, b"xy")
+    assert bytes(slave.memory[0x300:0x302]) == b"xy"
+
+
+def test_an_event_in_the_middle_of_a_command_is_not_its_answer():
+    slave = FakeSlave()
+    engine = engine_for(slave)
+    engine.connect()
+    slave.memory[0x100:0x104] = b"abcd"
+    slave.before[0xF4] = [bytes([0xFD, 0x06]), bytes([0xFC, 0x01]) + b"hi\x00"]
+    assert engine.read(0x100, 4) == b"abcd"
+    assert len(engine.said) == 2, "the event and the text are both reported"
+
+
+def test_an_event_said_over_and_over_is_reported_once_a_second():
+    slave = FakeSlave()
+    engine = engine_for(slave)
+    engine.connect()
+    slave.before[0xF4] = [bytes([0xFD, 0x06])] * 5  # EV_DAQ_OVERLOAD, each cycle
+    engine.read(0x100, 4)
+    assert len(engine.said) == 1
+
+
+def test_an_event_between_commands_is_not_taken_for_the_next_answer():
+    slave = FakeSlave()
+    engine = engine_for(slave)
+    engine.connect()
+    engine._bus.deliver(bytes([0xFD, 0x07]))  # EV_SESSION_TERMINATED, unasked
+    assert engine._responses.empty()
+
+
+def test_a_pending_event_still_reaches_the_command_it_is_about():
+    slave = FakeSlave()
+    engine = engine_for(slave)
+    engine.connect()
+    slave.memory[0x100:0x104] = b"abcd"
+    slave.before[0xF4] = [bytes([0xFD, 0x05])]  # EV_CMD_PENDING
+    assert engine.read(0x100, 4) == b"abcd"
+    assert not engine.said
+
+
+@pytest.mark.parametrize("granularity", [1, 2, 4])
+def test_write_daq_counts_an_entrys_size_in_elements(granularity):
+    slave = FakeSlave(granularity)
+    engine = engine_for(slave)
+    engine.connect()
+    processor = daq.Processor(dynamic=True, max_daq=4, granularity=granularity)
+    the_plan = daq.plan([daq.Measured("a", 0x100, 4, 0)], processor, 8)
+    engine.daq_start(the_plan, processor)
+    writes = [frame for frame in slave.sent if frame[0] == daq.CMD_WRITE_DAQ]
+    assert [frame[2] for frame in writes] == [4 // granularity]
 
 
 def test_the_seed_is_not_sent_again_but_starts_over():

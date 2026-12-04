@@ -35,7 +35,7 @@ single entry may take several entries in the same ODT, which is sent whole.
 from __future__ import annotations
 
 import struct
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 # Commands, from the ASAM XCP standard.
 CMD_CLEAR_DAQ_LIST = 0xE3
@@ -63,6 +63,11 @@ PROPERTY_DYNAMIC = 0x01
 PROPERTY_PRESCALER = 0x02
 PROPERTY_TIMESTAMP = 0x10
 PROPERTY_PID_OFF = 0x20
+#: The slave says it lost a cycle by setting the top bit of the next packet's
+#: PID; the ODT numbers are then below OVERLOAD_ODTS, so that bit is free.
+PROPERTY_OVERLOAD_MSB = 0x40
+OVERLOAD_BIT = 0x80
+OVERLOAD_ODTS = 0x7C
 
 #: The identification field, DAQ_KEY_BYTE bits 6 and 7: which ODT a packet
 #: is, and in the last three which list too.
@@ -133,9 +138,25 @@ class Processor:
     timestamp_tick: float = 0.0
     #: The slave always timestamps, and SET_DAQ_LIST_MODE cannot turn it off.
     timestamp_fixed: bool = False
-    #: The largest one entry may be, and the size every entry is a multiple of.
+    #: The largest one entry may be, in elements, and the size in bytes every
+    #: entry is a multiple of.
     max_entry_size: int = 255
     entry_granularity: int = 1
+    #: The slave flags a lost cycle in the top bit of the next packet's PID.
+    overload_msb: bool = False
+    #: Bytes in one of the slave's elements (CONNECT's address granularity):
+    #: WRITE_DAQ counts an entry's size in them.
+    granularity: int = 1
+
+    @property
+    def step(self) -> int:
+        """The bytes every entry's size is a multiple of."""
+        return max(self.entry_granularity, self.granularity)
+
+    @property
+    def most_odts(self) -> int:
+        """How many ODTs the identification field can tell apart."""
+        return OVERLOAD_ODTS if self.overload_msb else LAST_DTO_PID + 1
 
     @property
     def id_size(self) -> int:
@@ -157,6 +178,7 @@ def parse_processor(data: bytes, big_endian: bool) -> Processor:
         max_events=max_events,
         id_field=(data[7] >> 6) & 0x03,
         prescaler=bool(properties & PROPERTY_PRESCALER),
+        overload_msb=bool(properties & PROPERTY_OVERLOAD_MSB),
         # Said here whether the slave timestamps at all; the resolution
         # answer says how, and is only asked for then.
         timestamp_size=1 if properties & PROPERTY_TIMESTAMP else 0,
@@ -177,13 +199,8 @@ def with_resolution(processor: Processor, data: bytes, big_endian: bool) -> Proc
     unit = TIMESTAMP_UNITS.get(mode >> 4)
     if size and unit is None:
         raise DaqError(f"timestamp unit {mode >> 4}, which XCP does not have")
-    return Processor(
-        dynamic=processor.dynamic,
-        max_daq=processor.max_daq,
-        min_daq=processor.min_daq,
-        max_events=processor.max_events,
-        id_field=processor.id_field,
-        prescaler=processor.prescaler,
+    return replace(
+        processor,
         timestamp_size=size,
         timestamp_tick=(unit or 0.0) * (ticks or 1),
         timestamp_fixed=bool(mode & 0x08),
@@ -248,7 +265,8 @@ def parse_event_info(channel: int, data: bytes, name: str = "") -> Event:
     """GET_DAQ_EVENT_INFO's answer; the name, if any, comes by UPLOAD after it."""
     if len(data) < 7:
         raise DaqError("GET_DAQ_EVENT_INFO's answer is too short")
-    cycle, unit, priority = data[4], data[5], data[6]
+    # The unit is the low four bits; the high four are not the unit's.
+    cycle, unit, priority = data[4], data[5] & 0x0F, data[6]
     scale = EVENT_TIME_UNITS.get(unit, 0.0)
     return Event(channel=channel, name=name, period=cycle * scale, priority=priority)
 
@@ -308,8 +326,11 @@ class Plan:
 
 
 def _entries_of(item: Measured, processor: Processor) -> list[Entry]:
-    """A measurement as entries: more than one where it is larger than one may be."""
-    most = processor.max_entry_size - processor.max_entry_size % processor.entry_granularity
+    """A measurement as entries: more than one where it is larger than one may
+    be. Sizes are in bytes here, as addresses are; the slave's largest entry
+    is in elements."""
+    most = processor.max_entry_size * processor.granularity
+    most -= most % processor.step
     entries, done = [], 0
     while done < item.size:
         size = min(most, item.size - done)
@@ -330,12 +351,11 @@ def _fill(
     """Pack measurements into ODTs, in order, each whole in one ODT."""
     odts: list[Odt] = []
     for item in items:
-        if item.size % processor.entry_granularity:
+        if item.size % processor.step:
             refused.append(
                 (
                     item.key,
-                    f"{item.size} bytes, where entries are in steps of "
-                    f"{processor.entry_granularity}",
+                    f"{item.size} bytes, where entries are in steps of {processor.step}",
                 )
             )
             continue
@@ -388,6 +408,7 @@ def plan(
     slave says nothing more until an ALLOC fails.
     """
     timestamp = processor.timestamp_size > 0
+    max_odt = min(max_odt, processor.most_odts)
     refused: list[tuple[str, str]] = []
     by_event: dict[tuple[int, int], list[Measured]] = {}
     for item in measured:
@@ -425,7 +446,7 @@ def plan(
                 by_event[key],
                 processor,
                 max_dto,
-                chosen.max_odt,
+                min(chosen.max_odt, processor.most_odts),
                 chosen.max_entries,
                 timestamp,
                 refused,
@@ -436,7 +457,7 @@ def plan(
     if processor.id_field == ID_ABSOLUTE:
         total = 0
         for daq in lists:
-            if total + len(daq.odts) > LAST_DTO_PID + 1:
+            if total + len(daq.odts) > processor.most_odts:
                 for odt in daq.odts:
                     refused.extend(
                         (key, "more ODTs than packets can be told apart") for key, *_ in odt.slots
@@ -490,6 +511,8 @@ class Decoder:
         self._wrap = 1 << (8 * processor.timestamp_size) if processor.timestamp_size else 0
         self._raw: dict[int, int] = {}
         self._rolls: dict[int, int] = {}
+        #: How many packets came flagged as following a lost cycle.
+        self.overloads = 0
 
     def _which(self, packet: bytes) -> tuple[DaqList, int] | None:
         field = self._processor.id_field
@@ -510,6 +533,10 @@ class Decoder:
         # Which PIDs are packets is the engine's to say: CCP's go up to 0xFD.
         if not packet or len(packet) < self._processor.id_size:
             return None
+        if self._processor.overload_msb and packet[0] & OVERLOAD_BIT:
+            # A cycle before this one was lost; this packet is still good.
+            self.overloads += 1
+            packet = bytes([packet[0] & ~OVERLOAD_BIT & 0xFF]) + packet[1:]
         found = self._which(packet)
         if found is None:
             return None

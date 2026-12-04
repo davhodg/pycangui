@@ -55,8 +55,10 @@ from pycangui.xcp import (
     COMM_SLAVE_BLOCK,
     ERR_CMD_BUSY,
     ERR_CMD_UNKNOWN,
+    ERR_RESOURCE_TEMPORARY_NOT_ACCESSIBLE,
     ERROR_CODES,
     EV_CMD_PENDING,
+    EVENT_CODES,
     PAGE_ALL,
     PAGE_ECU,
     PAGE_XCP,
@@ -64,6 +66,7 @@ from pycangui.xcp import (
     PID_ERR,
     PID_EV,
     PID_RES,
+    PID_SERV,
     RESOURCE_DAQ,
     RESOURCE_PGM,
     CalPage,
@@ -124,6 +127,11 @@ REPEATS = 2
 #: How many times a slave that says ERR_CMD_BUSY is asked again, T7 apart,
 #: before it is taken to be stuck.
 BUSY_REPEATS = 10
+#: The errors that mean "not now": asked again after T7.
+BUSY_ERRORS = {ERR_CMD_BUSY, ERR_RESOURCE_TEMPORARY_NOT_ACCESSIBLE}
+#: The least time between two reports of the same event, in seconds: a slave
+#: that is overloaded says so with every cycle.
+EVENT_QUIET = 1.0
 #: The commands sent again when their answer does not come: those it does
 #: no harm to do twice, given the MTA put back first where they move it.
 #: Not the seed and key, which start again from GET_SEED; not CONNECT,
@@ -402,6 +410,12 @@ class AnswerTap(can.Listener):
             and bool(msg.is_extended_id) == engine.extended
         ):
             data = bytes(msg.data)
+            # An event or a service request is nobody's answer: the engine
+            # that knows them takes them here, whether a command is waiting
+            # or not.
+            taken = getattr(engine, "takes_event", None)
+            if data and taken is not None and taken(data):
+                return
             if data and data[0] <= getattr(engine, "last_dto_pid", daq.LAST_DTO_PID):
                 if (on_daq := getattr(engine, "on_daq", None)) is not None:
                     on_daq(data, self._bus.now())
@@ -448,6 +462,8 @@ class NativeCanEngine(XcpEngine):
         #: T1 to T7, in seconds: the A2L's PROTOCOL_LAYER, where the manager has one.
         self.timeouts = dict(DEFAULT_TIMEOUTS)
         self.on_daq = None
+        #: When each event was last reported, by its code.
+        self._events_said: dict[int, float] = {}
         self._answers = AnswerTap(bus, self)
 
     can_reset = True
@@ -455,6 +471,29 @@ class NativeCanEngine(XcpEngine):
     # --- plumbing -----------------------------------------------------------
     def set_ids(self, cmd_id: int, res_id: int, extended: bool) -> None:
         self.cmd_id, self.res_id, self.extended = cmd_id, res_id, extended
+
+    def takes_event(self, data: bytes) -> bool:
+        """Whether ``data`` is an event or a service request, which is
+        reported and never taken for an answer. EV_CMD_PENDING is left for the
+        command it is about, which waits on for it. On the thread that reads
+        the bus."""
+        if data[0] == PID_EV:
+            code = data[1] if len(data) > 1 else -1
+            if code == EV_CMD_PENDING:
+                return False
+            now = time.monotonic()
+            if now - self._events_said.get(code, -EVENT_QUIET) >= EVENT_QUIET:
+                self._events_said[code] = now
+                self._say(f"the slave sent {EVENT_CODES.get(code, f'event 0x{code:02X}')}")
+            return True
+        if data[0] == PID_SERV:
+            if len(data) > 1 and data[1] == 0x01:  # SERV_TEXT
+                text = data[2:].split(b"\x00", 1)[0].decode("latin-1")
+                self._say(f"the slave says: {text}")
+            elif len(data) > 1 and data[1] == 0x00:  # SERV_RESET
+                self._say("the slave asks to be reset")
+            return True
+        return False
 
     def owns_frame(self, frame: Frame) -> str | None:
         if self.cmd_id == NO_ID or frame.extended != self.extended:
@@ -520,7 +559,7 @@ class NativeCanEngine(XcpEngine):
                 if mta is not None:
                     self._exchange(CMD_SET_MTA, self._mta_payload(*mta), self.timeouts["T1"])
             except XcpError as exc:
-                if exc.code != ERR_CMD_BUSY or busy >= BUSY_REPEATS:
+                if exc.code not in BUSY_ERRORS or busy >= BUSY_REPEATS:
                     raise
                 busy += 1
                 time.sleep(self.timeouts["T7"])
@@ -905,7 +944,8 @@ class NativeCanEngine(XcpEngine):
         answer = bytes([PID_RES]) + self.command(daq.CMD_GET_DAQ_PROCESSOR_INFO)
         processor = daq.parse_processor(answer, self._big_endian)
         answer = bytes([PID_RES]) + self.command(daq.CMD_GET_DAQ_RESOLUTION_INFO)
-        return daq.with_resolution(processor, answer, self._big_endian)
+        processor = daq.with_resolution(processor, answer, self._big_endian)
+        return replace(processor, granularity=self._granularity)
 
     def daq_lists(self, processor: daq.Processor) -> list[daq.StaticList]:
         lists = []
@@ -963,8 +1003,10 @@ class NativeCanEngine(XcpEngine):
                 where = bytes([0]) + word(each.number) + bytes([index, 0])
                 self.command(daq.CMD_SET_DAQ_PTR, where)
                 for entry in odt.entries:
-                    # No bit offset: whole bytes. The pointer moves on by itself.
-                    payload = bytes([0xFF, entry.size, entry.extension & 0xFF])
+                    # No bit offset: whole elements, which the size counts.
+                    # The pointer moves on by itself.
+                    elements = entry.size // processor.granularity
+                    payload = bytes([0xFF, elements, entry.extension & 0xFF])
                     self.command(daq.CMD_WRITE_DAQ, payload + self._pack_address(entry.address))
         mode = daq.MODE_TIMESTAMP if processor.timestamp_size else 0
         for each in plan.lists:
