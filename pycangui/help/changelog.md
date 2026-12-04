@@ -9,12 +9,17 @@ since the last version, and comes out in the next one.
 
 ## [Unreleased]
 
+### Added
+
+- Plugin API 4: failures listed in one dialog once a batch is over, pycangui's message boxes and file dialogs, a plugin's own pane by name, and being told the bus went.
+
 ### Changed
 
 - *Plugins > Install and manage plugins...* comes first, the plugin lists being where most plugins come from, and stays open beside the window; installing from a zip is *Install from file...*.
 
 ### Fixed
 
+- Detaching a pane that is already floating keeps it where it is, at its size.
 - Installing a plugin, or *Reload plugins*, no longer closes the other plugins' panes or docks them on the right: they stay open and where they were, renamed and second panes included.
 
 ## [0.7.0] - 2026-12-01

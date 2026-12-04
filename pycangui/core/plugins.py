@@ -63,8 +63,9 @@ from pycangui.core.plugin_needs import Libs
 #: emcy_text and poller, so that a plugin need import nothing of pycangui's,
 #: devices, device and on_devices_changed, to drive one by any protocol, and
 #: settings, add_console_name and add_hooks; REQUIRES and a lib folder;
-#: and signal, and a device's cycles.
-API_VERSION = 3
+#: and signal, and a device's cycles; 4 added report_failures, pane, on_bus_lost, ask,
+#: inform, open_file and save_file.
+API_VERSION = 4
 
 #: The file inside a plugin folder. A folder rather than a single file so that
 #: a plugin can bring its own modules, icons and data with it. A single file

@@ -116,17 +116,20 @@ def open_file(
     caption: str,
     filter: str,
     default: Path | str,
+    start: Path | str = "",
 ) -> str:
     """Ask for a file to read, as this sort of file was last asked for.
 
     The type as well as the folder: a dialog offering HEX, S-record, raw
     binary and All files reopened on the first of them every time, however
-    many times somebody had picked the third.
+    many times somebody had picked the third. ``start``, a file or folder
+    the caller already has -- the path in a box beside the button, say --
+    is opened at ahead of the folder remembered.
     """
     path, chosen_type = QFileDialog.getOpenFileName(
         parent,
         caption,
-        str(start_in(ctx, kind, default)),
+        str(start or start_in(ctx, kind, default)),
         filter,
         remembered_type(ctx, kind, filter),
     )
@@ -168,18 +171,25 @@ def save_file(
     filter: str,
     default: Path | str,
     suggested: str = "",
+    start: Path | str = "",
+    confirm_overwrite: bool = True,
 ) -> str:
-    """Ask where to write a file, as this sort of file was last written."""
+    """Ask where to write a file, as this sort of file was last written.
+
+    ``start`` as for ``open_file``. ``confirm_overwrite=False`` leaves asking
+    about a file already there to the caller, for one that asks in its own
+    words or does not overwrite at all.
+    """
     folder = start_in(ctx, kind, default)
     opens_on = remembered_type(ctx, kind, filter)
     suggested = named_for(suggested, opens_on or filter.split(";;")[0])
-    path, chosen_type = QFileDialog.getSaveFileName(
-        parent,
-        caption,
-        str(folder / suggested if suggested else folder),
-        filter,
-        opens_on,
-    )
+    asked = (parent, caption, str(start or (folder / suggested if suggested else folder)))
+    if confirm_overwrite:
+        path, chosen_type = QFileDialog.getSaveFileName(*asked, filter, opens_on)
+    else:
+        path, chosen_type = QFileDialog.getSaveFileName(
+            *asked, filter, opens_on, QFileDialog.DontConfirmOverwrite
+        )
     if path:
         remember(ctx, kind, path, chosen_type)
     return path

@@ -172,6 +172,7 @@ C, a server for another tool -- can be a program in the plugin's folder that
 |---|---|
 | `add_pane(name, title, build, area, several)` | a dock of its own, hidden until the View menu, or *Plugins > your plugin*, opens it; `area` is `left`, `right`, `top` or `bottom`. Its title bar adds your `VERSION`: *title v1.2* |
 | `open_pane(name)` | show one of your panes, for a plugin with a reason to |
+| `pane(name)` | one of your panes -- what `build` returned -- or `None` while it is not open (API 4) |
 | `show_panes()` | bring all of your panes out, as installing one does |
 | `on_pane_shown(fn)` | `fn(name, on)` when one of *your* panes appears or is put away |
 | `add_pane(..., shutdown=fn)` | `fn(pane)` when that pane goes for good, or your plugin is unloaded |
@@ -191,15 +192,21 @@ C, a server for another tool -- can be a program in the plugin's folder that
 | `poller(parent)` | reads the same objects over and over, no faster than they answer, as custom panes do; `MIN_HZ`, `MAX_HZ`, `DEFAULT_HZ` and `rate_text()` for its rate box (API 3) |
 | `devices()`, `device(key)` | the live devices, and one by its key -- a CANopen node's is its node ID: `label`, `read(index, sub)` and `write(index, sub, data)` from inside `background(job, done)`, `has(index, sub)`, `states`, `state()` and `set_state(name)`, `receives()` for what process data also writes, and `cycles(index, sub)` for whether a write is sent again every cycle as process data, so a value written once is held; `changed` and `state_changed` say when to look again, and `leaving` that it is about to go on purpose, while it can still be written to -- whatever is driving it stops then (API 3) |
 | `on_devices_changed(fn)` | `fn()` when a device appears or goes, not on every heartbeat (API 3) |
+| `on_bus_lost(fn)` | `fn()` when the bus is disconnected, by anybody; let go of when you are unloaded, unlike connecting to `bus.disconnected` yourself (API 4) |
 | `add_device_provider(provider)` | devices of your own, by a protocol pycangui does not speak, in every device list after the CANopen nodes: `provider` is a `QObject` with a `changed` signal, `devices()` and `device(key)`, and each device has everything listed for `devices()` above. Keys must not be ints, which are node IDs: use a tuple that starts with your plugin's name, `("myplugin", 1)`. Taken out when your plugin is unloaded, each device you can still reach saying `leaving` first; your helper keeps running until every plugin's `on_closing` has run (API 3) |
 | `settings` | your own settings, kept in the workspace: `get(key, default)`, `set(key, value)`, `keys()`, `remove(key)` (API 3) |
 | `add_console_name(name, obj)` | `obj` in the Python Console and in scripts as `name`; taken out when your plugin is unloaded, and refused if pycangui or another plugin has the name (API 3) |
 | `add_hooks(module, file)` | your own [hooks](hooks.md), as `hooks/<module>.py` in the workspace beside pycangui's: every function in `file` (in your plugin's folder) whose name does not start with `_` is one, taking `ctx` by keyword; call one with `hooks.call(module, name, ...)`. The copy is the user's to edit, kept up to date like pycangui's own, and left when your plugin is uninstalled (API 3) |
 | `helper(program, *args, port, on_ready, on_exit, timeout)` | run a program from your plugin's folder beside pycangui, as [above](#a-program-of-its-own); returns it, with `port`, `token`, `running`, `stop()` and `start()` (API 3) |
 | `log` / `warn` / `error` | say something in the Event Log, prefixed with your name |
+| `report_failures(title, failures, tried, parent)` | once a batch of writes or reads is over, each of `failures` -- `(what, why)` pairs -- in the Event Log and one dialog listing them, rather than a dialog for each or none; nothing for none (API 4) |
+| `ask(title, text, parent)` / `inform(title, text, parent)` | a yes-or-no question, `True` for Yes, and a message to dismiss, in pycangui's own boxes -- which put the title inside the box, where macOS shows it (API 4) |
+| `open_file(caption, filter, start, kind, parent)` | a file to read, or `""`: opened where your `kind` of file was last chosen, remembered per workspace with its type, or at `start`, a path you already have (API 4) |
+| `save_file(caption, filter, start, kind, suggested, confirm_overwrite, parent)` | where to write one, the same way, offering the name `suggested`; `confirm_overwrite=False` if you ask about a file already there yourself (API 4) |
 | `window` `ctx` `hooks` `panes` `channels` `bus` `signals` `canopen` `uds` `j1939` `xcp` `dbc` | the live objects |
 | `confirm` | the confirmations pycangui asks before disturbing equipment, for a plugin that does too |
 | `api_version` | the API version this pycangui provides |
+| `plugin` | your plugin's name as pycangui knows it: its folder's name |
 
 Two things it does for you. **A plugin that fails is designed to take only itself down** --
 the traceback goes to the Event Log where somebody will see it, rather than to

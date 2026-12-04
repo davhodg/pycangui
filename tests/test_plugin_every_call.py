@@ -134,6 +134,34 @@ def test_each_call_does_what_it_says(app, window):
 
     assert all(thing is not None for thing in seen["live"])
 
+    assert seen["the pane"] is window.panes.view(seen["pane"])
+    window.bus.disconnected.emit()
+    assert seen["lost"] == 1
+
+
+def test_its_dialogs_are_pycanguis(app, window, monkeypatch, tmp_path):
+    """Asked through pycangui's boxes and file dialogs, which remember a
+    plugin's folders apart from pycangui's own."""
+    from pycangui.ui import folders, messages
+
+    boxes = []
+    monkeypatch.setattr(
+        messages, "show", lambda *args, **_kw: boxes.append(args[1]) or messages.Button.Yes
+    )
+    picked = str(tmp_path / "every.txt")
+    monkeypatch.setattr(
+        folders.QFileDialog, "getOpenFileName", lambda *_a, **_k: (picked, "Text (*.txt)")
+    )
+    monkeypatch.setattr(
+        folders.QFileDialog, "getSaveFileName", lambda *_a, **_k: (picked, "Text (*.txt)")
+    )
+    seen = loaded(window).seen
+    seen["ask"].trigger()
+    assert seen["asked"] == (True, None, picked, picked)
+    assert len(boxes) == 2
+    assert folders.remembered(window.ctx, f"plugin.{NAME}.files") == tmp_path
+    assert folders.remembered(window.ctx, "files") is None, "not one of pycangui's"
+
 
 def test_uninstalling_it_takes_all_of_that_back(app, window, agrees):
     plugin = loaded(window)
@@ -160,6 +188,8 @@ def test_uninstalling_it_takes_all_of_that_back(app, window, agrees):
 
     window.ctx.pause.stop_all()
     window.ctx.pause.hold("after")
+    window.bus.disconnected.emit()
+    assert seen["lost"] == 0, "nothing of it left connected"
     assert seen["stops"] == 0, "nothing of it left connected"
     assert seen["pauses"] == [True, False, True], "held, released, held again; nothing after"
 

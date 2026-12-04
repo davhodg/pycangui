@@ -812,7 +812,12 @@ class Panes(QObject):
             dock.setWidget(None)
             dock.hide()
             window = DetachedPane(name, dock.windowTitle(), widget, on_top=name in self.on_top)
-            self._place_detached(name, window, widget)
+            if self._came_from[name][0]:
+                # Floating already: a window of its own where it is, as big as
+                # it is, rather than wherever a detached one was last left.
+                window.setGeometry(self._came_from[name][1])
+            else:
+                self._place_detached(name, window, widget)
             window.closed.connect(self._reattach)
             window.installEventFilter(self)  # so a dialog can get in front of it
             self.detached[name] = window

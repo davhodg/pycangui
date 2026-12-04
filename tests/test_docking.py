@@ -721,3 +721,27 @@ def test_a_detached_pane_remembered_off_the_screen_comes_into_view(app, tmp_path
         app.processEvents()
     assert _wholly_on_a_screen(window.panes.detached["trace"])
     window.close()
+
+
+def test_a_floating_pane_detached_keeps_where_it_is_and_its_size(app, window):
+    from PySide6.QtCore import QRect
+
+    area = app.primaryScreen().availableGeometry()
+    # Somewhere else entirely remembered from an earlier detach.
+    window.ctx.settings.set(
+        "panes.detached_at.canopen", [area.left() + 5, area.top() + 5, 300, 200]
+    )
+    dock = window.panes.docks["canopen"]
+    float_out(app, dock)
+    dock.setGeometry(QRect(area.left() + 150, area.top() + 120, 640, 480))
+    settle(app)
+    was = dock.geometry()
+    window.panes.detach("canopen")
+    settle(app)
+    now = window.panes.detached["canopen"].geometry()
+    assert (now.x(), now.y(), now.width(), now.height()) == (
+        was.x(),
+        was.y(),
+        was.width(),
+        was.height(),
+    )

@@ -27,6 +27,7 @@ from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QWidget
 
 from pycangui.core.plugins import API_VERSION, NO_VERSION
+from pycangui.ui import folders, messages
 from pycangui.ui.panes import PaneKind
 
 #: What a plugin may say instead of importing Qt to name a dock area. A plugin
@@ -38,6 +39,10 @@ AREAS = {
     "top": Qt.TopDockWidgetArea,
     "bottom": Qt.BottomDockWidgetArea,
 }
+
+
+#: The most failures report_failures lists in its dialog; the rest are in the log.
+FAILURES_LISTED = 15
 
 
 class PluginApp:
@@ -95,6 +100,8 @@ class PluginApp:
         self._console_names: dict[str, object] = {}
         #: The programs it runs beside pycangui, stopped when it is unloaded.
         self._helpers: list = []
+        #: Told when the bus goes, and disconnected on unloading.
+        self._on_bus_lost: list[Callable] = []
 
     # --- a screen of its own ------------------------------------------------------------
     def add_pane(
@@ -136,6 +143,15 @@ class PluginApp:
     def open_pane(self, name: str) -> None:
         """Show one of this plugin's panes, for a plugin that has a reason to."""
         self.panes.show(f"{self.plugin}:{name}")
+
+    def pane(self, name: str) -> QWidget | None:
+        """One of this plugin's panes -- what its ``build`` returned -- by the
+        name it was added with; None while it is not open. API 4.
+
+        Plugins reached it through the pane manager by a name they had to
+        assemble from ``plugin``, both of which are pycangui's business.
+        """
+        return self.panes.view(f"{self.plugin}:{name}")
 
     def on_pane_shown(self, callback: Callable[[str, bool], None]) -> None:
         """Be told when one of this plugin's panes appears or is put away.
@@ -354,6 +370,87 @@ class PluginApp:
         self._devices.changed.connect(callback)
         self._on_devices.append(callback)
 
+    def on_bus_lost(self, callback: Callable[[], None]) -> None:
+        """Be told when the bus is disconnected, by whoever or whatever. API 4.
+
+        Through here rather than ``bus.disconnected`` so that it is
+        disconnected when the plugin is unloaded. A pane's own method is
+        dropped by Qt when the pane goes, as with ``on_devices_changed``.
+        """
+        self.bus.disconnected.connect(callback)
+        self._on_bus_lost.append(callback)
+
+    # --- asking, and files (API 4) ---------------------------------------------------------
+    def ask(self, title: str, text: str, parent: QWidget | None = None) -> bool:
+        """A yes-or-no question; True for Yes. API 4.
+
+        pycangui's own boxes, which repeat the title inside the box: macOS
+        does not show a message box's title, and a question that was only in
+        the title bar arrived there as an explanation with Yes and No under it.
+        """
+        answer = messages.question(parent or self.window, title, text)
+        return answer == messages.Button.Yes
+
+    def inform(self, title: str, text: str, parent: QWidget | None = None) -> None:
+        """Something to read and dismiss, in pycangui's own box. API 4."""
+        messages.information(parent or self.window, title, text)
+
+    def _file_kind(self, kind: str) -> str:
+        """Each plugin's own folders to remember, apart from pycangui's."""
+        return f"plugin.{self.plugin}.{kind}"
+
+    def open_file(
+        self,
+        caption: str,
+        filter: str = "All files (*)",
+        start: str | Path = "",
+        kind: str = "files",
+        parent: QWidget | None = None,
+    ) -> str:
+        """Ask for a file to read; "" if nobody chose one. API 4.
+
+        Opened where this ``kind`` of file was last chosen -- remembered per
+        workspace, as pycangui's own dialogs are, and with the file type --
+        or at ``start``, a path the plugin already has, when it is given.
+        """
+        return folders.open_file(
+            parent or self.window,
+            self.ctx,
+            self._file_kind(kind),
+            caption,
+            filter,
+            self.ctx.user_dir,
+            start,
+        )
+
+    def save_file(
+        self,
+        caption: str,
+        filter: str = "All files (*)",
+        start: str | Path = "",
+        kind: str = "files",
+        suggested: str = "",
+        confirm_overwrite: bool = True,
+        parent: QWidget | None = None,
+    ) -> str:
+        """Ask where to write a file; "" if nobody chose. API 4.
+
+        As ``open_file``, with ``suggested`` a name to offer, and
+        ``confirm_overwrite=False`` for a plugin that asks about a file
+        already there itself.
+        """
+        return folders.save_file(
+            parent or self.window,
+            self.ctx,
+            self._file_kind(kind),
+            caption,
+            filter,
+            self.ctx.user_dir,
+            suggested,
+            start,
+            confirm_overwrite,
+        )
+
     # --- its own settings, and its own name in the console (API 3) -------------------------
     # ``settings`` (set in __init__): get(key, default), set(key, value),
     # keys() and remove(key), kept in the workspace's settings under
@@ -460,6 +557,25 @@ class PluginApp:
     def error(self, message: str) -> None:
         self.ctx.events.error(f"{self.plugin}: {message}")
 
+    def report_failures(
+        self, title: str, failures, tried: int | None = None, parent: QWidget | None = None
+    ) -> None:
+        """When a batch of writes or reads is over: each failure in the Event
+        Log, and one dialog listing them all, rather than one per failure or
+        none at all. ``failures`` is ``(what, why)`` pairs, and none says
+        nothing; ``tried`` is how many there were, for "2 of 7"."""
+        failures = [(str(what), str(why)) for what, why in failures]
+        if not failures:
+            return
+        for what, why in failures:
+            self.warn(f"{title}: {what}: {why}")
+        listed = "\n".join(f"{what}: {why}" for what, why in failures[:FAILURES_LISTED])
+        more = len(failures) - FAILURES_LISTED
+        if more > 0:
+            listed += f"\n... and {more} more, in the Event Log."
+        head = f"{len(failures)} of {tried} failed:" if tried else f"{len(failures)} failed:"
+        messages.warning(parent or self.window, title, f"{head}\n\n{listed}")
+
     # --- and taking it all back ----------------------------------------------------------------
     def remove_all(self) -> None:
         """Undo everything this plugin added. Called before it is loaded again."""
@@ -505,6 +621,12 @@ class PluginApp:
             except (RuntimeError, TypeError):  # a pane's, gone with the pane
                 pass
         self._on_devices.clear()
+        for callback in self._on_bus_lost:
+            try:
+                self.bus.disconnected.disconnect(callback)
+            except (RuntimeError, TypeError):  # a pane's, gone with the pane
+                pass
+        self._on_bus_lost.clear()
         for why in self._holding:
             self.ctx.pause.release(why)  # a plugin gone cannot finish what it held it for
         self._holding.clear()

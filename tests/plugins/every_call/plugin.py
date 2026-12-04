@@ -38,7 +38,7 @@ class Provider(QObject):
 def register(app):
     seen = app.seen = {"lib": every_call_lib.VERSION, "api": app.api_version}
     note = seen.__setitem__
-    seen.update(shown=[], pauses=[], stops=0, closing=0, shutdown=0, done=None, ready=None)
+    seen.update(shown=[], pauses=[], stops=0, closing=0, shutdown=0, done=None, ready=None, lost=0)
 
     # a screen of its own
     def build(_name):
@@ -55,9 +55,21 @@ def register(app):
     app.on_closing(lambda: note("closing", seen["closing"] + 1))
     app.open_pane("main")
     app.show_panes()
+    seen["the pane"] = app.pane("main")
 
     # somewhere to press
     seen["menu"] = app.add_menu_action("Do it", lambda: note("pressed", "menu"), "Does it")
+
+    def asking():
+        """The dialogs, when pressed: nobody is there to answer one at load."""
+        seen["asked"] = (
+            app.ask("Every call", "Yes?"),
+            app.inform("Every call", "Read this."),
+            app.open_file("Every call", "Text (*.txt)"),
+            app.save_file("Every call", "Text (*.txt)", suggested="every.txt"),
+        )
+
+    seen["ask"] = app.add_menu_action("Ask", asking, "Asks")
     seen["toolbar"] = app.add_toolbar_button(
         "Every", lambda: note("pressed", "toolbar"), "Every call", checkable=True
     )
@@ -84,6 +96,7 @@ def register(app):
     seen["devices"] = app.devices()
     seen["device"] = app.device(127)
     app.on_devices_changed(lambda: note("devices", app.devices()))
+    app.on_bus_lost(lambda: note("lost", seen["lost"] + 1))
     seen["provider"] = Provider()
     app.add_device_provider(seen["provider"])
 
@@ -99,6 +112,7 @@ def register(app):
     app.log("loaded")
     app.warn("a warning")
     app.error("an error, on purpose")
+    app.report_failures("Every call", [])  # nothing failed: nothing said, no dialog
 
     # the live objects, and what pycangui asks before disturbing equipment
     seen["live"] = [

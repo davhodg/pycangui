@@ -338,3 +338,25 @@ def test_forgetting_puts_the_types_back_as_well(app, ctx, picked, tmp_path):
 
     folders.open_file(None, ctx, folders.IMAGE, "Firmware", IMAGES, tmp_path)
     assert picked.started_on[-1] == "", "the folder and the type are one memory"
+
+
+def test_a_path_already_chosen_is_opened_at_and_overwriting_can_be_left_to_the_caller(
+    ctx, monkeypatch, tmp_path
+):
+    """A plugin's box beside its button holds a path: the dialog opens there,
+    and one that asks about replacing a file itself can say so."""
+    calls = []
+
+    def fake(*args):
+        calls.append(args)
+        return ("", "")
+
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", fake)
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", fake)
+    there = tmp_path / "out.a2l"
+    folders.open_file(None, ctx, "a2l", "A2L", "A2L (*.a2l)", tmp_path, start=there)
+    folders.save_file(
+        None, ctx, "a2l", "A2L", "A2L (*.a2l)", tmp_path, start=there, confirm_overwrite=False
+    )
+    assert calls[0][2] == calls[1][2] == str(there)
+    assert calls[1][5] == QFileDialog.DontConfirmOverwrite
