@@ -25,6 +25,7 @@ CMD_GET_STATUS = 0xFD
 CMD_SYNCH = 0xFC
 CMD_GET_COMM_MODE_INFO = 0xFB
 CMD_GET_ID = 0xFA
+CMD_SET_REQUEST = 0xF9
 CMD_GET_SEED = 0xF8
 CMD_UNLOCK = 0xF7
 CMD_SET_MTA = 0xF6
@@ -38,6 +39,8 @@ CMD_GET_CAL_PAGE = 0xEA
 CMD_GET_PAG_PROCESSOR_INFO = 0xE9
 CMD_GET_SEGMENT_INFO = 0xE8
 CMD_GET_PAGE_INFO = 0xE7
+CMD_SET_SEGMENT_MODE = 0xE6
+CMD_GET_SEGMENT_MODE = 0xE5
 CMD_COPY_CAL_PAGE = 0xE4
 CMD_PROGRAM_START = 0xD2
 CMD_PROGRAM_CLEAR = 0xD1
@@ -61,12 +64,32 @@ PAGE_ALL = 0x80
 #: GET_PAGE_INFO's PAGE_PROPERTIES: the master may write the page, with or
 #: without the ECU also using it.
 PAGE_XCP_WRITES = 0x30
+#: GET_PAG_PROCESSOR_INFO's PAG_PROPERTIES, and SET_SEGMENT_MODE's and
+#: GET_SEGMENT_MODE's mode: a segment can be frozen, and is. Storing the
+#: calibration saves a frozen segment's page as its page 0, which it starts on.
+PAG_FREEZE = 0x01
+
+#: GET_STATUS's session status bits.
+SESSION_STORE_CAL = 0x01  # a store of the calibration is still under way
+SESSION_CAL_LOST = 0x02  # the slave lost the calibration and page setup
+SESSION_STORE_DAQ = 0x04
+SESSION_CLEAR_DAQ = 0x08
+SESSION_DAQ_LOST = 0x10  # the slave lost the DAQ lists
+SESSION_DAQ_RUNNING = 0x40
+SESSION_RESUME = 0x80  # sending DAQ lists stored in it, from power-up
+#: SET_REQUEST's mode bits.
+REQUEST_STORE_CAL = 0x01
+REQUEST_CLEAR_CAL_LOST = 0x10
+REQUEST_CLEAR_DAQ_LOST = 0x20
 
 PID_RES = 0xFF  # positive response
 PID_ERR = 0xFE
 PID_EV = 0xFD  # an event packet
 #: The event a slave sends to say a command is taking a while, and to wait.
 EV_CMD_PENDING = 0x05
+EV_STORE_CAL = 0x03
+EV_SESSION_TERMINATED = 0x07
+EV_ECU_STATE_CHANGE = 0x0C
 #: A service request: the slave asks to be reset, or sends some text.
 PID_SERV = 0xFC
 
@@ -145,6 +168,8 @@ class ConnectInfo:
     master_block: bool = False
     max_bs: int = 0
     min_st: int = 0
+    #: GET_STATUS's session status on connecting: SESSION_* bits.
+    session: int = 0
 
     @property
     def blocks(self) -> str:
@@ -190,6 +215,9 @@ class CalPage:
     extension: int = 0
     #: Whether the master may write it: a reference page in flash may not be.
     writable: bool = True
+    #: Whether its segment is frozen, so that storing the calibration saves
+    #: it as the segment's page 0; None for a segment that cannot be.
+    frozen: bool | None = None
 
     @property
     def shown(self) -> str:
@@ -223,3 +251,17 @@ def encode_value(value: float, datatype: str, big_endian: bool) -> bytes:
     if fmt not in "fd":
         value = round(value)
     return struct.pack((">" if big_endian else "<") + fmt, value)
+
+
+@dataclass(frozen=True)
+class Session:
+    """What GET_STATUS says of the session."""
+
+    #: SESSION_* bits.
+    flags: int
+    #: The resources still locked.
+    protection: int = 0
+    #: The ECU's state, where it has states.
+    state: int = 0
+    #: The id the DAQ lists stored in the slave were saved with.
+    config_id: int = 0

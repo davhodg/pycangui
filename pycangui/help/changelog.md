@@ -20,6 +20,7 @@ since the last version, and comes out in the next one.
 - Curves and maps with a `CURVE_AXIS` or `RES_AXIS` are read, against their places along the table; the demo has one.
 - Axis points stored as differences (`DEPOSIT DIFFERENCE`) are read as the points they add up to, and one written keeps the points after it.
 - Cuboids, three-dimensional maps, read and written, their table a map at a time for the Z point chosen; the demo has one.
+- XCP: *Store* on the Pages tab saves the slave's calibration in its non-volatile memory, and *Freeze* has a segment store the page in use; a setup the slave says it lost is cleared and made again.
 
 ### Changed
 
@@ -27,6 +28,7 @@ since the last version, and comes out in the next one.
 
 ### Fixed
 
+- The demo XCP slave's ERR_ACCESS_DENIED has the standard's code, 0x24.
 - XCP: an event from the slave during a command no longer fails it, but is logged; DAQ packets flagged after an overload are read, DAQ entries on word- and dword-addressed slaves are the right size, an event's period is read whatever its unit byte's high bits, and ERR_RESOURCE_TEMPORARY_NOT_ACCESSIBLE is asked again.
 - An A2L `AXIS_PTS` that no curve or map uses is read as all its points, not its first alone.
 - Detaching a pane that is already floating keeps it where it is, at its size.

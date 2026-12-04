@@ -37,6 +37,13 @@ of how they shipped, which may be read but not written. The ECU works from
 one page and the master reads and writes one, and SET_CAL_PAGE moves
 either; COPY_CAL_PAGE puts the reference back over the working page.
 
+SET_REQUEST stores the calibration in the slave's non-volatile memory, as a
+moment's work: GET_STATUS says it is still storing until it is done, and an
+EV_STORE_CAL event says it has. The segment can be frozen first, and then
+the page the master is on is stored as page 0, which the ECU starts on.
+``ecu_state_change`` is the ECU changing state and losing what the master set
+up, for GET_STATUS to say so.
+
 Measurements can also be sent by the slave itself, in DAQ lists: the master
 says once which addresses it wants on which event, and the slave sends them
 every time the event happens, with its own timestamp. Two events, every 10 ms
@@ -77,6 +84,7 @@ GET_STATUS = 0xFD
 SYNCH = 0xFC
 GET_COMM_MODE_INFO = 0xFB
 GET_ID = 0xFA
+SET_REQUEST = 0xF9
 GET_SEED = 0xF8
 UNLOCK = 0xF7
 SET_MTA = 0xF6
@@ -90,6 +98,8 @@ GET_CAL_PAGE = 0xEA
 GET_PAG_PROCESSOR_INFO = 0xE9
 GET_SEGMENT_INFO = 0xE8
 GET_PAGE_INFO = 0xE7
+SET_SEGMENT_MODE = 0xE6
+GET_SEGMENT_MODE = 0xE5
 COPY_CAL_PAGE = 0xE4
 PROGRAM_START = 0xD2
 PROGRAM_CLEAR = 0xD1
@@ -123,9 +133,26 @@ ERR_PAGE_NOT_VALID = 0x26
 ERR_MODE_NOT_VALID = 0x27
 ERR_SEGMENT_NOT_VALID = 0x28
 ERR_SEQUENCE = 0x29
-ERR_ACCESS_DENIED = 0x35
+ERR_ACCESS_DENIED = 0x24
 ERR_DAQ_ACTIVE = 0x11
 ERR_DAQ_CONFIG = 0x2A
+EVENT = 0xFD
+EV_STORE_CAL = 0x03
+EV_ECU_STATE_CHANGE = 0x0C
+
+#: GET_STATUS's session bits, and SET_REQUEST's.
+SESSION_STORE_CAL = 0x01
+SESSION_CAL_LOST = 0x02
+SESSION_DAQ_LOST = 0x10
+SESSION_DAQ_RUNNING = 0x40
+REQUEST_STORE_CAL = 0x01
+REQUEST_CLEAR_CAL_LOST = 0x10
+REQUEST_CLEAR_DAQ_LOST = 0x20
+#: How long storing the calibration takes.
+STORE_TIME = 0.05
+#: GET_PAG_PROCESSOR_INFO's PAG_PROPERTIES, and a segment's mode: frozen.
+FREEZE_SUPPORTED = 0x01
+FREEZE = 0x01
 
 #: CONNECT's communication mode: slave block mode (an UPLOAD answered in
 #: several packets), and GET_COMM_MODE_INFO answered.
@@ -276,6 +303,14 @@ def start(node, *, ctx):
     node.state.pages = [bytes(memory[SEGMENT_START : SEGMENT_START + SEGMENT_BYTES])] * 2
     node.state.ecu_page = WORKING
     node.state.xcp_page = WORKING
+    #: What the non-volatile memory holds of the segment: page 0 as it was
+    #: last stored, which the ECU would start on.
+    node.state.stored = node.state.pages[WORKING]
+    #: When a store asked for is done, or None; the segment frozen; and the
+    #: session's lost-setup bits.
+    node.state.store_due = None
+    node.state.frozen = False
+    node.state.lost = 0
     node.state.connected = False
     node.state.unlocked = 0  # the resources unlocked, as bits
     #: The resources protected by the seed and key: add RESOURCE_DAQ to have
@@ -291,6 +326,47 @@ def start(node, *, ctx):
     node.state.daq_dynamic = DAQ_DYNAMIC
     _free_daq(node)
     node.state.started = time.monotonic()
+
+
+def ecu_state_change(node) -> None:
+    """The ECU changes state: the master's DAQ lists and page setup are lost,
+    GET_STATUS says so, and an event says to ask."""
+    _free_daq(node)
+    node.state.lost |= SESSION_CAL_LOST | SESSION_DAQ_LOST
+    if node.state.connected:
+        node.send(RESPONSE_ID, bytes([EVENT, EV_ECU_STATE_CHANGE]))
+
+
+def _session(node) -> bytes | list[bytes]:
+    """GET_STATUS: the session, then which resources are still protected. A
+    store that is due is finished first, and the event saying so sent."""
+    done = node.state.store_due is not None and time.monotonic() >= node.state.store_due
+    if done:
+        node.state.store_due = None
+        if node.state.frozen:  # the page the master is on, as page 0
+            _keep(node, WORKING, _page(node, node.state.xcp_page))
+        node.state.stored = _page(node, WORKING)
+    flags = node.state.lost
+    flags |= SESSION_STORE_CAL if node.state.store_due is not None else 0
+    flags |= SESSION_DAQ_RUNNING if any(d["running"] for d in node.state.daq.values()) else 0
+    locked = node.state.protected & ~node.state.unlocked
+    status = bytes([POSITIVE, flags, locked, 0x00, 0x00, 0x00])
+    return [bytes([EVENT, EV_STORE_CAL]), status] if done else status
+
+
+def _request(node, data: bytes) -> bytes:
+    """SET_REQUEST: store the calibration, or clear a lost-setup bit. The DAQ
+    lists cannot be stored."""
+    mode = data[1] if len(data) > 1 else 0
+    if mode & ~(REQUEST_STORE_CAL | REQUEST_CLEAR_CAL_LOST | REQUEST_CLEAR_DAQ_LOST):
+        return bytes([ERROR, ERR_OUT_OF_RANGE])
+    if mode & REQUEST_CLEAR_CAL_LOST:
+        node.state.lost &= ~SESSION_CAL_LOST
+    if mode & REQUEST_CLEAR_DAQ_LOST:
+        node.state.lost &= ~SESSION_DAQ_LOST
+    if mode & REQUEST_STORE_CAL:
+        node.state.store_due = time.monotonic() + STORE_TIME
+    return bytes([POSITIVE])
 
 
 def _free_daq(node) -> None:
@@ -420,9 +496,10 @@ def _handle(node, data: bytes) -> bytes | list[bytes] | None:
         return bytes([POSITIVE, 0, 0, 0, 0, 0, 0, 0])
 
     if command == GET_STATUS:
-        # The session, then which resources are still protected.
-        locked = node.state.protected & ~node.state.unlocked
-        return bytes([POSITIVE, 0x00, locked, 0x00, 0x00, 0x00])
+        return _session(node)
+
+    if command == SET_REQUEST:
+        return _request(node, data)
 
     if command == GET_SEED:
         # A master that names no resource is taken to mean calibration,
@@ -483,6 +560,8 @@ def _handle(node, data: bytes) -> bytes | list[bytes] | None:
         GET_CAL_PAGE,
         SET_CAL_PAGE,
         COPY_CAL_PAGE,
+        GET_SEGMENT_MODE,
+        SET_SEGMENT_MODE,
     ):
         return _paging(node, command, data)
 
@@ -679,7 +758,16 @@ def _keep(node, number: int, data: bytes) -> None:
 def _paging(node, command: int, data: bytes) -> bytes:
     """The calibration page commands, for the one segment and its two pages."""
     if command == GET_PAG_PROCESSOR_INFO:
-        return bytes([POSITIVE, 1, 0x00])  # MAX_SEGMENT, PAG_PROPERTIES
+        return bytes([POSITIVE, 1, FREEZE_SUPPORTED])  # MAX_SEGMENT, PAG_PROPERTIES
+
+    if command in (GET_SEGMENT_MODE, SET_SEGMENT_MODE):
+        segment = data[2] if len(data) > 2 else 0xFF
+        if segment != 0:
+            return bytes([ERROR, ERR_OUT_OF_RANGE])
+        if command == SET_SEGMENT_MODE:
+            node.state.frozen = bool(data[1] & FREEZE)
+            return bytes([POSITIVE])
+        return bytes([POSITIVE, 0, FREEZE if node.state.frozen else 0])  # reserved, mode
 
     if command == GET_SEGMENT_INFO:
         mode, segment, info = data[1], data[2], data[3]

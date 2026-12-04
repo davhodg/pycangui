@@ -35,8 +35,16 @@ from pycangui.core.signals import SignalHub
 from pycangui.uds import images
 from pycangui.xcp import (
     DATATYPES,
+    EV_ECU_STATE_CHANGE,
+    REQUEST_CLEAR_CAL_LOST,
+    REQUEST_CLEAR_DAQ_LOST,
     RESOURCE_CAL,
     RESOURCE_DAQ,
+    SESSION_CAL_LOST,
+    SESSION_DAQ_LOST,
+    SESSION_DAQ_RUNNING,
+    SESSION_RESUME,
+    SESSION_STORE_CAL,
     CalPage,
     calset,
     checksum,
@@ -240,6 +248,10 @@ class XcpManager(QObject):
                 self.engine.on_daq = self._on_daq
             except AttributeError:
                 pass  # an engine of your own with no DAQ
+            try:
+                self.engine.on_event = self._on_event
+            except AttributeError:
+                pass  # an engine of your own with no events
 
     def _apply_pages(self) -> None:
         """The A2L's calibration pages for this engine's protocol, given to it:
@@ -335,6 +347,8 @@ class XcpManager(QObject):
             except (XcpError, TimeoutError, ValueError) as exc:
                 epk = f"EPK not read: {exc or type(exc).__name__}"
             said += f"; {self._identify()}" if self._identify_wanted() else ""
+            if self.engine.can_store:
+                said += "".join(f"; {part}" for part in self._settle(info.session))
             # Which page is in use, where the A2L says there are pages: a
             # slave without them is not asked, and connecting does not wait.
             if getattr(self.engine, "known_pages", ()):
@@ -398,6 +412,82 @@ class XcpManager(QObject):
             return f"{self.protocol} resource 0x{resource:02X} unlocked{still}"
 
         self._submit("UNLOCK", fn)
+
+    # --- the session ---------------------------------------------------------------
+    @property
+    def can_store(self) -> bool:
+        """Whether the slave can be asked to store its calibration."""
+        return bool(getattr(self.engine, "can_store", False))
+
+    def _settle(self, flags: int) -> list[str]:
+        """What GET_STATUS's session flags say, in words, on the worker. A
+        setup the slave says it lost is cleared, as XCP asks before the setup
+        is made again; the caller makes it again."""
+        said = []
+        lost = (REQUEST_CLEAR_CAL_LOST if flags & SESSION_CAL_LOST else 0) | (
+            REQUEST_CLEAR_DAQ_LOST if flags & SESSION_DAQ_LOST else 0
+        )
+        if lost:
+            what = " and ".join(
+                name
+                for bit, name in (
+                    (SESSION_CAL_LOST, "its calibration and page setup"),
+                    (SESSION_DAQ_LOST, "its DAQ lists"),
+                )
+                if flags & bit
+            )
+            try:
+                self.engine.set_request(lost)
+            except (XcpError, TimeoutError, UnsupportedError) as exc:
+                what += f", and would not clear the flag: {exc or type(exc).__name__}"
+            said.append(f"the slave lost {what}")
+        if flags & SESSION_STORE_CAL:
+            said.append("the slave is still storing its calibration")
+        if flags & SESSION_RESUME:
+            said.append("the slave is in resume mode, sending DAQ lists stored in it")
+        elif flags & SESSION_DAQ_RUNNING:
+            said.append("the slave is already sending DAQ lists")
+        return said
+
+    def _on_event(self, code: int) -> None:
+        """An event from the slave, on the thread that reads the bus. An ECU
+        that changed state may have lost what pycangui set up: asked."""
+        if code == EV_ECU_STATE_CHANGE and self._connected:
+            self._submit("Status", self._recheck)
+
+    def _recheck(self) -> str:
+        """GET_STATUS again, and what the slave lost set up again."""
+        session = self.engine.session()
+        if session is None:
+            return ""
+        said = self._settle(session.flags)
+        if session.flags & SESSION_CAL_LOST and self.pages:
+            said.append(self._read_pages())
+        if session.flags & SESSION_DAQ_LOST and self._processor is not None:
+            self._daq_key = None  # set up afresh
+            self._daq_wanted.emit()
+            said.append("DAQ lists set up again")
+        return f"{self.protocol}: {'; '.join(said)}" if said else ""
+
+    def store_calibration(self) -> None:
+        """Have the slave save its calibration to non-volatile memory, which it
+        starts from at power-up; frozen segments save the page in use."""
+
+        def fn() -> str:
+            self.engine.store_calibration()
+            return f"{self.protocol}: the slave has stored its calibration"
+
+        self._submit("Store", fn)
+
+    def set_freeze(self, segment: int, on: bool) -> None:
+        """Freeze a segment, so storing saves the page it is on, or thaw it."""
+
+        def fn() -> str:
+            self.engine.set_freeze(segment, on)
+            self._read_pages()
+            return f"Page: segment {segment} {'frozen' if on else 'no longer frozen'}"
+
+        self._submit("Freeze", fn)
 
     # --- calibration pages ------------------------------------------------------------
     def read_pages(self) -> None:

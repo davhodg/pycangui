@@ -55,6 +55,15 @@ about, since files are renamed far more often than they are wrong; the EPK,
 below, is the real check. GET_ID is optional, and a slave without it is
 connected to all the same.
 
+GET_STATUS, asked on connecting, says more than what is locked. A slave
+that has lost its calibration and page setup, or its DAQ lists -- an ECU
+that changed state, say -- says so, and pycangui clears the flag, as XCP
+asks before the setup is made again. One that changes state while connected
+says so with an event, and pycangui asks again, reads the pages again and
+sets its DAQ lists up again. The log also says when the slave is still
+storing its calibration, or is already sending DAQ lists: stored in it, in
+its resume mode, which pycangui does not read.
+
 ### When the slave does not answer
 
 XCP says what to do when an answer goes missing, and pycangui does it. The
@@ -300,6 +309,14 @@ asks again.
 - **Copy over** copies the selected page over another of its segment, the
   reference over the working page to start again from it. It asks first,
   since what was on that page is lost. A read-only page is not offered.
+- **Freeze** marks the selected page's segment, where the slave can freeze
+  segments; the *Frozen* column says which are.
+- **Store** has the slave store its calibration in non-volatile memory, to
+  keep it through a power cycle, and waits until the slave says it has. A
+  frozen segment stores the page pycangui is on as its page 0, which the
+  ECU starts on -- the way to make a page prepared on the side the one the
+  ECU wakes up with. It asks first. XCP only, with SET_REQUEST; a slave
+  without it says so.
 
 Over XCP the slave says which segments and pages it has
 (GET_PAG_PROCESSOR_INFO, GET_SEGMENT_INFO, GET_PAGE_INFO), and switching and
@@ -308,7 +325,8 @@ pages the A2L's `SEGMENT` and `PAGE` blocks list. CCP has one active page,
 which the ECU and pycangui both use, and knows a page only by where it
 starts, so the pages are those of the A2L's `DEFINED_PAGES`: switching is
 SELECT_CAL_PAGE, and copying MOVE. The demo device's slaves have a working
-and a read-only reference page for their constants, as the demo A2L says.
+and a read-only reference page for their constants, as the demo A2L says;
+the XCP one can freeze its segment and store its calibration.
 
 ## What is read from an A2L
 

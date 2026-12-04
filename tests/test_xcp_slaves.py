@@ -40,6 +40,8 @@ class FakeSlave:
         self.busy_code = 0x10
         #: Packets sent just before a command's answer, by the command.
         self.before: dict[int, list[bytes]] = {}
+        #: GET_STATUS's session status byte.
+        self.session = 0
 
     def undo(self) -> None:
         """Put back what the last command did, for a slave that said it was busy."""
@@ -61,7 +63,10 @@ class FakeSlave:
             basic = {1: 0, 2: 1, 4: 2}[g] << 1
             return bytes([0xFF, RESOURCE_CAL | RESOURCE_PGM, basic, 8, 8, 0, 1, 1])
         if command == 0xFD:  # GET_STATUS
-            return bytes([0xFF, 0, self.locked, 0, 0, 0])
+            return bytes([0xFF, self.session, self.locked, 0, 0x34, 0x12])
+        if command == 0xF9:  # SET_REQUEST: storing never finishes
+            self.session |= data[1] & 0x01
+            return bytes([0xFF])
         if command == 0xF8:  # GET_SEED
             if data[1] == 0:
                 self._seed_at, self._asked = 0, data[2]
@@ -365,6 +370,23 @@ def test_write_daq_counts_an_entrys_size_in_elements(granularity):
     engine.daq_start(the_plan, processor)
     writes = [frame for frame in slave.sent if frame[0] == daq.CMD_WRITE_DAQ]
     assert [frame[2] for frame in writes] == [4 // granularity]
+
+
+def test_get_status_is_read_whole():
+    slave = FakeSlave()
+    slave.session = 0x12
+    engine = engine_for(slave)
+    engine.connect()
+    assert engine.info.session == 0x12
+    session = engine.session()
+    assert (session.flags, session.protection, session.config_id) == (0x12, slave.locked, 0x1234)
+
+
+def test_a_store_the_slave_never_finishes_is_given_up_on():
+    engine = engine_for(FakeSlave())
+    engine.connect()
+    with pytest.raises(TimeoutError):
+        engine.store_calibration(wait=0.1)
 
 
 def test_the_seed_is_not_sent_again_but_starts_over():

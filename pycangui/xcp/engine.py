@@ -38,6 +38,7 @@ from pycangui.xcp import (
     CMD_GET_PAGE_INFO,
     CMD_GET_SEED,
     CMD_GET_SEGMENT_INFO,
+    CMD_GET_SEGMENT_MODE,
     CMD_GET_STATUS,
     CMD_PROGRAM,
     CMD_PROGRAM_CLEAR,
@@ -46,6 +47,8 @@ from pycangui.xcp import (
     CMD_PROGRAM_START,
     CMD_SET_CAL_PAGE,
     CMD_SET_MTA,
+    CMD_SET_REQUEST,
+    CMD_SET_SEGMENT_MODE,
     CMD_SHORT_UPLOAD,
     CMD_SYNCH,
     CMD_UNLOCK,
@@ -59,6 +62,7 @@ from pycangui.xcp import (
     ERROR_CODES,
     EV_CMD_PENDING,
     EVENT_CODES,
+    PAG_FREEZE,
     PAGE_ALL,
     PAGE_ECU,
     PAGE_XCP,
@@ -67,10 +71,13 @@ from pycangui.xcp import (
     PID_EV,
     PID_RES,
     PID_SERV,
+    REQUEST_STORE_CAL,
     RESOURCE_DAQ,
     RESOURCE_PGM,
+    SESSION_STORE_CAL,
     CalPage,
     ConnectInfo,
+    Session,
     daq,
 )
 
@@ -132,6 +139,8 @@ BUSY_ERRORS = {ERR_CMD_BUSY, ERR_RESOURCE_TEMPORARY_NOT_ACCESSIBLE}
 #: The least time between two reports of the same event, in seconds: a slave
 #: that is overloaded says so with every cycle.
 EVENT_QUIET = 1.0
+#: How often a slave storing its calibration is asked whether it has finished.
+STORE_POLL = 0.05
 #: The commands sent again when their answer does not come: those it does
 #: no harm to do twice, given the MTA put back first where they move it.
 #: Not the seed and key, which start again from GET_SEED; not CONNECT,
@@ -155,6 +164,9 @@ REPEATED = {
     CMD_GET_CAL_PAGE,
     CMD_SET_CAL_PAGE,
     CMD_COPY_CAL_PAGE,
+    CMD_GET_SEGMENT_MODE,
+    CMD_SET_SEGMENT_MODE,
+    CMD_SET_REQUEST,
 }
 #: Commands by number, for saying which one went unanswered.
 _NAMES = {
@@ -180,6 +192,9 @@ _NAMES = {
     CMD_GET_CAL_PAGE: "GET_CAL_PAGE",
     CMD_SET_CAL_PAGE: "SET_CAL_PAGE",
     CMD_COPY_CAL_PAGE: "COPY_CAL_PAGE",
+    CMD_GET_SEGMENT_MODE: "GET_SEGMENT_MODE",
+    CMD_SET_SEGMENT_MODE: "SET_SEGMENT_MODE",
+    CMD_SET_REQUEST: "SET_REQUEST",
 }
 #: The most elements one UPLOAD, DOWNLOAD or PROGRAM can ask for: its count is a byte.
 MOST_ELEMENTS = 255
@@ -285,6 +300,30 @@ class XcpEngine(ABC):
     def get_id(self, kind: int = ID_A2L_NAME) -> str:
         """GET_ID: what the slave calls itself, or its A2L. Optional."""
         raise UnsupportedError(f"{self.protocol} has no GET_ID")
+
+    # --- the session: optional -------------------------------------------------------------
+    #: Whether the slave can be asked to store its calibration, and told what
+    #: its session flags say: XCP's GET_STATUS and SET_REQUEST.
+    can_store = False
+    #: Called with an event's code as it comes, on the thread that reads the bus.
+    on_event = None
+
+    def session(self) -> Session | None:
+        """What GET_STATUS says of the session; None for a protocol without it."""
+        return None
+
+    def set_request(self, mode: int, config_id: int = 0) -> None:
+        """SET_REQUEST: store the calibration, or clear a lost-setup flag."""
+        raise UnsupportedError(f"{self.protocol} has no SET_REQUEST")
+
+    def store_calibration(self, wait: float = LONG_TIMEOUT) -> None:
+        """Have the slave save its calibration to non-volatile memory, and
+        wait until it says it has."""
+        raise UnsupportedError(f"this {self.protocol} engine cannot store the calibration")
+
+    def set_freeze(self, segment: int, on: bool) -> None:
+        """Freeze a segment, so storing the calibration saves its page, or not."""
+        raise UnsupportedError(f"this {self.protocol} engine cannot freeze a segment")
 
     def checksum(self, address: int, size: int, extension: int = 0) -> tuple[int | None, int, int]:
         """BUILD_CHECKSUM over *size* bytes from *address*.
@@ -467,6 +506,7 @@ class NativeCanEngine(XcpEngine):
         self._answers = AnswerTap(bus, self)
 
     can_reset = True
+    can_store = True
 
     # --- plumbing -----------------------------------------------------------
     def set_ids(self, cmd_id: int, res_id: int, extended: bool) -> None:
@@ -481,6 +521,8 @@ class NativeCanEngine(XcpEngine):
             code = data[1] if len(data) > 1 else -1
             if code == EV_CMD_PENDING:
                 return False
+            if self.on_event is not None:
+                self.on_event(code)
             now = time.monotonic()
             if now - self._events_said.get(code, -EVENT_QUIET) >= EVENT_QUIET:
                 self._events_said[code] = now
@@ -650,7 +692,7 @@ class NativeCanEngine(XcpEngine):
         except (XcpError, TimeoutError):
             return self.info
         if len(status) > 1:
-            self.info = replace(self.info, protection=status[1])
+            self.info = replace(self.info, protection=status[1], session=status[0])
         return self.info
 
     def _comm_mode_info(self) -> None:
@@ -825,6 +867,37 @@ class NativeCanEngine(XcpEngine):
         data = r[7 : 7 + length] if r[0] & 0x01 else self._upload(length)
         return data.split(b"\x00", 1)[0].decode("latin-1")
 
+    # --- the session ----------------------------------------------------------
+    def session(self) -> Session:
+        # Session status, protection status, STATE_NUMBER, session configuration id
+        r = self.command(CMD_GET_STATUS)
+        config = struct.unpack(">H" if self._big_endian else "<H", r[3:5])[0] if len(r) > 4 else 0
+        found = Session(
+            r[0] if r else 0,
+            r[1] if len(r) > 1 else 0,
+            r[2] if len(r) > 2 else 0,
+            config,
+        )
+        if self.info is not None:
+            self.info = replace(self.info, protection=found.protection, session=found.flags)
+        return found
+
+    def set_request(self, mode: int, config_id: int = 0) -> None:
+        self.command(CMD_SET_REQUEST, bytes([mode]) + self._word(config_id))
+
+    def store_calibration(self, wait: float = LONG_TIMEOUT) -> None:
+        """SET_REQUEST to store, then GET_STATUS until the slave has cleared
+        the request, which it does once its calibration is saved."""
+        self.set_request(REQUEST_STORE_CAL)
+        deadline = time.monotonic() + wait
+        while self.session().flags & SESSION_STORE_CAL:
+            if time.monotonic() > deadline:
+                raise TimeoutError
+            time.sleep(STORE_POLL)
+
+    def set_freeze(self, segment: int, on: bool) -> None:
+        self.command(CMD_SET_SEGMENT_MODE, bytes([PAG_FREEZE if on else 0, segment]))
+
     # --- flashing -------------------------------------------------------------
     def program_start(self) -> None:
         # reserved, COMM_MODE_PGM, MAX_CTO_PGM, MAX_BS_PGM, MIN_ST_PGM, QUEUE_SIZE_PGM
@@ -864,16 +937,19 @@ class NativeCanEngine(XcpEngine):
         nothing at all has the A2L's pages, if it lists some."""
         try:
             # MAX_SEGMENT, PAG_PROPERTIES
-            segments = self.command(CMD_GET_PAG_PROCESSOR_INFO)[0]
+            processor = self.command(CMD_GET_PAG_PROCESSOR_INFO)
         except XcpError as exc:
             if exc.code != ERR_CMD_UNKNOWN:
                 raise
             if self.known_pages:
                 return list(self.known_pages)
             raise UnsupportedError("the slave has no calibration pages to switch") from exc
+        segments = processor[0]
+        freezes = len(processor) > 1 and bool(processor[1] & PAG_FREEZE)
         listed = {(p.segment, p.number): p for p in self.known_pages}
         found = []
         for segment in range(segments):
+            frozen = self._frozen(segment) if freezes else None
             # Mode 1: MAX_PAGES, ADDRESS_EXTENSION, MAX_MAPPING, compression, encryption
             standard = self.command(CMD_GET_SEGMENT_INFO, bytes([1, segment, 0, 0]))
             count, extension = standard[0], standard[1]
@@ -894,9 +970,20 @@ class NativeCanEngine(XcpEngine):
                         size=size or known.size,
                         extension=extension,
                         writable=writable,
+                        frozen=frozen,
                     )
                 )
         return found
+
+    def _frozen(self, segment: int) -> bool | None:
+        """GET_SEGMENT_MODE: whether the segment is frozen; None from a slave
+        that will not say."""
+        try:
+            # reserved, mode
+            mode = self.command(CMD_GET_SEGMENT_MODE, bytes([0, segment]))
+        except XcpError:
+            return None
+        return bool(mode[1] & PAG_FREEZE) if len(mode) > 1 else None
 
     def _segment_where(self, segment: int) -> tuple[int | None, int]:
         """GET_SEGMENT_INFO mode 0: the segment's address, then its length in

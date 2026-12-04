@@ -11,6 +11,10 @@ one page while the engine runs on the other, and then switched to at once.
 CCP has one active page, which both use, and no way to list its pages:
 the A2L's DEFINED_PAGES says where they are. XCP's slave says how many
 segments and pages it has, and the A2L adds only which may be written.
+
+An XCP slave can also be asked to store its calibration in non-volatile
+memory, which it starts from at power-up. A segment frozen first has the
+page in use stored as its page 0.
 """
 
 from __future__ import annotations
@@ -33,7 +37,9 @@ from pycangui.ui.confirm import Confirmations
 from pycangui.xcp import CalPage
 from pycangui.xcp.manager import XcpManager
 
-COL_SEGMENT, COL_PAGE, COL_NAME, COL_ADDRESS, COL_SIZE, COL_WRITES, COL_ECU, COL_XCP = range(8)
+COL_SEGMENT, COL_PAGE, COL_NAME, COL_ADDRESS, COL_SIZE, COL_WRITES, COL_FROZEN, COL_ECU, COL_XCP = (
+    range(9)
+)
 
 READ_TIP = "Ask the slave which calibration pages it has, and which are in use."
 USE_TIP = (
@@ -44,6 +50,14 @@ USE_TIP = (
 COPY_TIP = (
     "Copy the selected page over another page of its segment -- the\n"
     "reference page over the working page, to start again from it."
+)
+FREEZE_TIP = (
+    "Freeze the selected page's segment: storing the calibration then saves\n"
+    "the page pycangui is on as the segment's page 0, which the ECU starts on."
+)
+STORE_TIP = (
+    "Have the slave store its calibration in non-volatile memory, to keep\n"
+    "it through a power cycle. Frozen segments store the page in use."
 )
 
 
@@ -81,12 +95,21 @@ class PagesTab(QWidget):
         self.copy_menu = QMenu(self.copy_btn)
         self.copy_menu.aboutToShow.connect(self._fill_copy)
         self.copy_btn.setMenu(self.copy_menu)
+        self.freeze_btn = icons.beside(QPushButton("Freeze"), icons.PIN)
+        self.freeze_btn.setToolTip(FREEZE_TIP)
+        self.freeze_btn.setCheckable(True)
+        self.freeze_btn.clicked.connect(self._freeze)
+        self.store_btn = icons.beside(QPushButton("Store"), icons.SAVE)
+        self.store_btn.setToolTip(STORE_TIP)
+        self.store_btn.clicked.connect(lambda _checked=False: self.store())
 
         buttons = QHBoxLayout()
         buttons.addWidget(self.read_btn)
         buttons.addWidget(self.use_btn)
         buttons.addWidget(self.copy_btn)
+        buttons.addWidget(self.freeze_btn)
         buttons.addStretch()
+        buttons.addWidget(self.store_btn)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addLayout(buttons)
@@ -106,7 +129,8 @@ class PagesTab(QWidget):
         apart = self._apart
         protocol = self.manager.protocol
         self.tree.setHeaderLabels(
-            ["Segment", "Page", "Name", "Address", "Size", "Writes", "ECU" if apart else "In use"]
+            ["Segment", "Page", "Name", "Address", "Size", "Writes", "Frozen"]
+            + ["ECU" if apart else "In use"]
             + ([protocol] if apart else [])
         )
         chosen = self._chosen()
@@ -121,6 +145,7 @@ class PagesTab(QWidget):
                     "" if page.address is None else f"0x{page.address:X}",
                     f"0x{page.size:X}" if page.size else "",
                     "yes" if page.writable else "read-only",
+                    "" if page.frozen is None else "yes" if page.frozen else "no",
                 ]
             )
             item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
@@ -144,10 +169,15 @@ class PagesTab(QWidget):
 
     def _enable(self) -> None:
         connected = self.manager.is_connected
-        chosen = self._chosen() is not None
+        page = self._chosen()
+        chosen = page is not None
         self.read_btn.setEnabled(connected)
         self.use_btn.setEnabled(connected and chosen)
         self.copy_btn.setEnabled(connected and chosen)
+        freezes = connected and chosen and page.frozen is not None
+        self.freeze_btn.setEnabled(freezes)
+        self.freeze_btn.setChecked(bool(freezes and page.frozen))
+        self.store_btn.setEnabled(connected and self.manager.can_store)
         for action in (self.ecu_only, self.xcp_only):
             action.setEnabled(self._apart)
 
@@ -198,3 +228,21 @@ class PagesTab(QWidget):
         ):
             return
         self.manager.copy_page(source.segment, source.number, target.number)
+
+    # --- freezing and storing ------------------------------------------------------------
+    def _freeze(self, on: bool) -> None:
+        page = self._chosen()
+        if page is None or page.frozen is None or not self.manager.is_connected:
+            return
+        self.manager.set_freeze(page.segment, on)
+
+    def store(self) -> None:
+        if not self.confirm.ask(
+            self,
+            "xcp.pages.store",
+            "Store the calibration?",
+            "The slave saves its calibration in non-volatile memory, over what it "
+            "started from, and starts from it at power-up.",
+        ):
+            return
+        self.manager.store_calibration()
