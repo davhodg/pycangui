@@ -19,6 +19,7 @@ since the last version, and comes out in the next one.
 - A measurement's `MAX_REFRESH` in the A2L sets the DAQ rate it starts on, where the A2L ties it to no event.
 - Curves and maps with a `CURVE_AXIS` or `RES_AXIS` are read, against their places along the table; the demo has one.
 - Axis points stored as differences (`DEPOSIT DIFFERENCE`) are read as the points they add up to, and one written keeps the points after it.
+- Cuboids, three-dimensional maps, read and written, their table a map at a time for the Z point chosen; the demo has one.
 
 ### Changed
 

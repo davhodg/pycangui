@@ -233,6 +233,21 @@ ASAP2_VERSION 1 60
     /end AXIS_DESCR
 /end CHARACTERISTIC
 
+/* A cuboid: ignition correction by speed, load and coolant temperature, a
+   map for each temperature, one after the other, each row by row. */
+/begin CHARACTERISTIC IgnitionCorrection "Ignition correction by speed, load and coolant temperature"
+    CUBOID 0x2800 RL_SBYTE_ROWS 0 ign_conv -20 20
+    /begin AXIS_DESCR FIX_AXIS EngineSpeed rpm_conv 3 0 8000
+        FIX_AXIS_PAR_DIST 1000 2000 3
+    /end AXIS_DESCR
+    /begin AXIS_DESCR FIX_AXIS NO_INPUT_QUANTITY load_conv 2 0 100
+        FIX_AXIS_PAR_DIST 0 100 2
+    /end AXIS_DESCR
+    /begin AXIS_DESCR FIX_AXIS CoolantTemp NO_COMPU_METHOD 2 -40 215
+        /begin FIX_AXIS_PAR_LIST -20 80 /end FIX_AXIS_PAR_LIST
+    /end AXIS_DESCR
+/end CHARACTERISTIC
+
 /* Text: a part number, sixteen bytes, NULs after it. */
 /begin RECORD_LAYOUT RL_TEXT
     FNC_VALUES 1 UBYTE ROW_DIR DIRECT
@@ -278,7 +293,7 @@ ASAP2_VERSION 1 60
 /end GROUP
 
 /begin GROUP Ignition "Ignition timing"
-    /begin REF_CHARACTERISTIC IgnitionMap SpeedAxis
+    /begin REF_CHARACTERISTIC IgnitionMap SpeedAxis IgnitionCorrection
     /end REF_CHARACTERISTIC
 /end GROUP
 

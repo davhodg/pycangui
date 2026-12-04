@@ -15,7 +15,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from pycangui.core import named_values
-from pycangui.xcp.a2l import AXIS_PTS, Parameter
+from pycangui.xcp.a2l import AXIS_PTS, CUBOID, Parameter
 from pycangui.xcp.calset import ARRAY, AXIS, CURVE, MAP, TEXT, VALUE, CalSet, Entry, same
 
 if TYPE_CHECKING:
@@ -78,6 +78,8 @@ def read_entry(m: XcpManager, param: Parameter) -> Entry:
 
 
 def _read_table(m: XcpManager, param: Parameter, e: Entry) -> Entry:
+    if param.shape == CUBOID:
+        raise ValueError("a DCM file has no block for a three-dimensional map")
     table = m._resolved(param)
     if not table.readable:
         raise ValueError(table.unreadable)

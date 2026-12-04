@@ -5,7 +5,7 @@
 It lists a file's MEASUREMENTs and CHARACTERISTICs with where each one is, what
 type it is, and how its raw value becomes a number somebody recognises. Single
 values are read in full, and so is a row of them: an array measurement or a
-block of values, element by element. Curves and maps are read with their axes,
+block of values, element by element. Curves, maps and cuboids are read with their axes,
 wherever the record layout puts them (see :mod:`pycangui.xcp.layouts`), and
 text as a string. An INSTANCE of a TYPEDEF is read as the parameters it
 stands for, a structure as each of its parts. Three-dimensional maps are
@@ -68,8 +68,11 @@ VAL_BLK = "VAL_BLK"
 #: which several curves and maps share. Each is read with what its axes hold.
 CURVE = "CURVE"
 MAP = "MAP"
+CUBOID = "CUBOID"
 AXIS_PTS = "AXIS_PTS"
-TABLES = (CURVE, MAP, AXIS_PTS)
+TABLES = (CURVE, MAP, CUBOID, AXIS_PTS)
+#: How many axes each shape of table has.
+AXES_OF = {CURVE: 1, MAP: 2, CUBOID: 3}
 #: Text: a row of bytes read and written as a string.
 ASCII = "ASCII"
 #: What a GROUP and a FUNCTION list, by the block each list is in.
@@ -84,7 +87,7 @@ FUNCTION_LISTS = (
 #: ``%6.1``, ``%.2f``: how many places after the point a value is shown with.
 _FORMAT = re.compile(r"%\s*\d*\.(\d+)")
 #: The axes of a curve, then of a map, by the letter the file gives each.
-AXIS_LETTERS = ("X", "Y")
+AXIS_LETTERS = ("X", "Y", "Z")
 #: Axes whose points are somewhere this reader goes: in the record, in an
 #: AXIS_PTS of their own, or worked out from numbers in the file.
 READ_AXES = ("STD_AXIS", "COM_AXIS", "FIX_AXIS", "CURVE_AXIS", "RES_AXIS")
@@ -818,12 +821,16 @@ class A2l:
         else:
             sizes = tuple(how_many[axis.letter] for axis in table.axes)
             room = most if layout.static else how_many
-            if table.shape == MAP and layout.values.order == "ROW_DIR":
+            if table.shape in (MAP, CUBOID) and layout.values.order == "ROW_DIR":
                 strides = (1, room["X"])  # a row is the values along x
-            elif table.shape == MAP:
+            elif table.shape in (MAP, CUBOID):
                 strides = (room["Y"], 1)
             else:
                 strides = (1,)
+            if table.shape == CUBOID:
+                # A map for each Z point, one after the other, each stored
+                # as a map is.
+                strides += (room["X"] * room["Y"],)
             resolved = replace(
                 table,
                 address=where[("FNC_VALUES", "")],
@@ -1066,7 +1073,7 @@ class A2l:
             read_only=block.has("READ_ONLY"),
         )
         dimensions = _dimensions(block, "MATRIX_DIM", "NUMBER")
-        if parameter.shape in (CURVE, MAP):
+        if parameter.shape in AXES_OF:
             self._table(block, parameter, f[4])
         elif parameter.shape == ASCII:
             if not parameter.datatype:
@@ -1079,7 +1086,6 @@ class A2l:
                 parameter.length = _values(dimensions)
         elif parameter.shape not in (VALUE, VAL_BLK):
             what = {
-                "CUBOID": "a three-dimensional map",
                 "CUBE_4": "a four-dimensional map",
                 "CUBE_5": "a five-dimensional map",
             }.get(parameter.shape, parameter.shape)
@@ -1113,7 +1119,7 @@ class A2l:
         parameter.layout, parameter.start = layout_name, parameter.address
         layout = self.record_layouts.get(layout_name)
         descriptions = block.blocks("AXIS_DESCR")
-        wanted = 1 if parameter.shape == CURVE else 2
+        wanted = AXES_OF[parameter.shape]
         if layout is None:
             parameter.unreadable = f"its record layout, {layout_name}, is not in the file"
             return

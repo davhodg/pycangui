@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 davhodg
-"""A curve, a map or an axis of points, as a table: its axes along the top and
-down the side, its values in between.
+"""A curve, a map, a cuboid or an axis of points, as a table: its axes along
+the top and down the side, its values in between. A cuboid is shown a map at
+a time, for the Z point chosen above the table.
 
 Every cell is one value with a name of its own -- ``IgnitionMap[2][3]``,
 ``IgnitionMap:x[2]``, ``SpeedAxis[2]`` -- read, written and plotted the same
@@ -22,6 +23,7 @@ from collections.abc import Callable
 import pyqtgraph as pg
 from PySide6.QtCore import Qt, QTimer, Slot
 from PySide6.QtWidgets import (
+    QComboBox,
     QDialog,
     QHBoxLayout,
     QLabel,
@@ -33,7 +35,7 @@ from PySide6.QtWidgets import (
 )
 
 from pycangui.ui import fonts, icons, plot_colours
-from pycangui.xcp.a2l import AXIS_PTS, INDEX_AXES, MAP, Axis, Parameter
+from pycangui.xcp.a2l import AXIS_PTS, CUBOID, INDEX_AXES, MAP, Axis, Parameter
 from pycangui.xcp.manager import XcpManager
 
 ROLE_NAME = Qt.UserRole
@@ -60,7 +62,7 @@ def _axis_name(axis: Axis) -> str:
 
 
 class TableWindow(QDialog):
-    """One curve, map or AXIS_PTS, in a window of its own beside the pane."""
+    """One curve, map, cuboid or AXIS_PTS, in a window of its own beside the pane."""
 
     def __init__(
         self,
@@ -85,8 +87,18 @@ class TableWindow(QDialog):
         read = icons.beside(QPushButton("Read"), icons.READ)
         read.setToolTip("Read the axes and the values from the slave again.")
         read.clicked.connect(lambda: self.manager.read(self.name))
+        #: A cuboid's Z point, whose map the table shows; hidden for the rest.
+        self.z_choice = QComboBox()
+        self.z_choice.setToolTip("The Z point whose map the table and the graph show.")
+        self.z_choice.currentIndexChanged.connect(self._on_z)
+        self.z_choice.hide()
+        #: Which Z point, kept while the table is laid out again.
+        self._z = 0
+        #: The Z axis's point names, for the choice's labels as they are read.
+        self._z_names: list[str] = []
         row = QHBoxLayout()
         row.addWidget(self.about, 1)
+        row.addWidget(self.z_choice)
         row.addWidget(read)
         self.graph = pg.PlotWidget()
         self.graph.showGrid(x=True, y=True, alpha=0.3)
@@ -147,8 +159,11 @@ class TableWindow(QDialog):
         # Which value is which is in the axes, not in a count from 1.
         self.table.horizontalHeader().hide()
         self.table.verticalHeader().show()
+        self.z_choice.setVisible(table.shape == CUBOID)
         if table.shape == AXIS_PTS:
             self._axis_points(table)
+        elif table.shape == CUBOID:
+            self._cuboid(table)
         elif table.shape == MAP:
             self._map(table)
         else:
@@ -192,9 +207,39 @@ class TableWindow(QDialog):
         self._series = [(table.name, [f"{table.name}[{i}]" for i in range(count)])]
         self._label_graph(_axis_name(x), _with_unit(table.name, table.unit))
 
-    def _map(self, table: Parameter) -> None:
-        x, y = table.axes
-        across, down = table.sizes
+    def _cuboid(self, table: Parameter) -> None:
+        """The map at the Z point chosen: ``[x][y][z]``, with z the one chosen."""
+        z = table.axes[2]
+        count = table.sizes[2]
+        self._z = min(self._z, count - 1)
+        self._z_names = [self._axis_point(z, k) for k in range(count)]
+        blocked = self.z_choice.blockSignals(True)
+        self.z_choice.clear()
+        self.z_choice.addItems([self._z_label(z, k) for k in range(count)])
+        self.z_choice.setCurrentIndex(self._z)
+        self.z_choice.blockSignals(blocked)
+        self._map(table, f"[{self._z}]")
+        self.about.setText(f"{self.about.text()} {count} maps, one for each {_axis_name(z)}.")
+
+    def _z_label(self, z: Axis, k: int) -> str:
+        point = self._axis_point(z, k)
+        if isinstance(point, str):  # read from the slave: shown once it has been
+            shown = self._last.get(point, "?")
+        else:
+            places = z.decimals
+            shown = f"{point:.{places}f}" if places is not None else f"{point:g}"
+        what = z.input if z.input != "NO_INPUT_QUANTITY" else "Z"
+        return f"{what} = {shown}"
+
+    def _on_z(self, index: int) -> None:
+        if index >= 0 and index != self._z:
+            self._z = index
+            self.build()
+
+    def _map(self, table: Parameter, z: str = "") -> None:
+        """A map, or the map at one Z point of a cuboid: ``z`` is its ``[k]``."""
+        x, y = table.axes[:2]
+        across, down = table.sizes[:2]
         self.table.setRowCount(down + 1)
         self.table.setColumnCount(across + 1)
         corner = QTableWidgetItem(_with_unit("", table.unit))
@@ -207,14 +252,14 @@ class TableWindow(QDialog):
         for j in range(down):
             self.table.setItem(j + 1, 0, self._axis_cell(y, j))
             for i in range(across):
-                self.table.setItem(j + 1, i + 1, self._value(f"{table.name}[{i}][{j}]"))
+                self.table.setItem(j + 1, i + 1, self._value(f"{table.name}[{i}][{j}]{z}"))
         self.about.setText(
             f"{across} by {down}: {_axis_name(x)} across the top, {_axis_name(y)} down the side."
         )
         # A line for each point of the Y axis, against the X axis.
         self._xs = [self._axis_point(x, i) for i in range(across)]
         self._series = [
-            (self._axis_point(y, j), [f"{table.name}[{i}][{j}]" for i in range(across)])
+            (self._axis_point(y, j), [f"{table.name}[{i}][{j}]{z}" for i in range(across)])
             for j in range(down)
         ]
         self._label_graph(_axis_name(x), _with_unit(table.name, table.unit))
@@ -319,6 +364,11 @@ class TableWindow(QDialog):
             self._fit.start()
         elif name in self._xs:
             self._fit.start()  # a shared axis's point, which this graph is drawn against
+        if name in self._z_names:  # a cuboid's Z point: its label in the choice
+            table = self.manager.a2l.find(self.name)
+            if table is not None and table.shape == CUBOID and table.axes:
+                k = self._z_names.index(name)
+                self.z_choice.setItemText(k, self._z_label(table.axes[2], k))
 
     @Slot(str)
     def _on_reshaped(self, name: str) -> None:

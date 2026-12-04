@@ -86,6 +86,7 @@ def test_every_kind_of_characteristic_is_saved(stack):
     assert ignition.axis_names[0] == "SpeedAxis"
     assert ignition.axes[0] == tuple(read.entries["SpeedAxis"].values)
     assert len(ignition.values) == len(ignition.axes[0]) * len(ignition.axes[1])
+    assert "IgnitionCorrection" not in read.entries, "DCM has no block for a cuboid"
     trim = read.entries["IdleTrim"]
     assert trim.kind == CURVE and trim.axes[0] == (0, 1, 2, 3), "against its places"
 

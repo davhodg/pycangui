@@ -371,7 +371,7 @@ Single values, and rows of them:
   round for your controller, the values are still each at the right address,
   in order: only the split into rows is in question.
 
-## Curves and maps
+## Curves, maps and cuboids
 
 A **CURVE** is values over one axis, a **MAP** values over two, and an
 **AXIS_PTS** is axis points kept apart, which several curves and maps share.
@@ -382,6 +382,13 @@ to read, write or plot one value from it. A map's values are named `[x][y]` --
 `IgnitionMap[2][3]` is the third speed and the fourth load -- whichever way
 round they are stored, and a curve's own axis points are `IdleCurve:x[0]`
 onwards, which are written the same way.
+
+A **CUBOID** is values over three axes: a map for each point of its Z axis,
+stored one after the other, each as a map is. Its values are named `[x][y][z]`,
+and its table shows one map at a time, for the Z point chosen beside *Read*;
+the graph is that map's. The demo's `IgnitionCorrection` is one, by speed,
+load and coolant temperature. A DCM file has no block for one, so a
+calibration set leaves it out and says so.
 
 Below the table is a graph of the same values: a curve against its axis, a
 map as a line for each point of its Y axis (the legend says which), and an
@@ -424,8 +431,8 @@ measured on its own, since what is stored there is only its difference.
 
 ## What is not read
 
-Listed, in grey, and not read: three-dimensional maps, the rescale
-pairs of a `RES_AXIS`, a part of a
+Listed, in grey, and not read: maps of four and five dimensions
+(`CUBE_4`, `CUBE_5`), the rescale pairs of a `RES_AXIS`, a part of a
 record reached through a pointer, arrays of more than 4,096 values, a
 measurement the file gives no address, and a characteristic whose record
 layout is missing. They are listed so that

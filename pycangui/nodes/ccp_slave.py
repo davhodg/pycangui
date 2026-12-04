@@ -161,6 +161,16 @@ TRIM_TEMPS = (-20, 10, 40, 80)
 TRIM_PLACES = (0, 100, 200, 300)
 IDLE_TRIM = 0x2600
 IDLE_TRIMS = (60, 30, 0, -20)
+#: A cuboid (resources/demo.a2l's IgnitionCorrection): three speeds by two
+#: loads by two temperatures, a map for each temperature, row by row.
+IGNITION_CORRECTION = 0x2800
+CORRECTION_SIZES = (3, 2, 2)
+
+
+def correction(speed: int, load: int, temperature: int) -> int:
+    """IgnitionCorrection's value, in half degrees, at those places."""
+    return 2 * speed + 4 * load - 6 * temperature
+
 
 #: The part number, as text where resources/demo.a2l's PartNumber says.
 PART_NUMBER = 0x2400
@@ -180,6 +190,12 @@ def _tables(memory: bytearray, order: str) -> None:
     struct.pack_into(f"{order}4h", memory, TRIM_PLACE, *TRIM_TEMPS)
     struct.pack_into(f"{order}4H", memory, TRIM_PLACE + 8, *TRIM_PLACES)
     struct.pack_into("4b", memory, IDLE_TRIM, *IDLE_TRIMS)
+    across, down, deep = CORRECTION_SIZES
+    for z in range(deep):
+        for y in range(down):
+            for x in range(across):
+                at = IGNITION_CORRECTION + (z * down + y) * across + x
+                struct.pack_into("b", memory, at, correction(x, y, z))
 
 
 def start(node, *, ctx):

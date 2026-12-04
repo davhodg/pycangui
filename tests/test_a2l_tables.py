@@ -5,6 +5,7 @@ conversions that are tables and formulas."""
 
 import struct
 import time
+from itertools import product
 
 import pytest
 from PySide6.QtCore import QCoreApplication
@@ -15,6 +16,8 @@ from pycangui.core.bus import BusManager
 from pycangui.core.context import Context
 from pycangui.core.hooks import Hooks
 from pycangui.core.signals import SignalHub
+from pycangui.nodes import xcp_slave
+from pycangui.ui.xcp_table import ROLE_NAME
 from pycangui.xcp import layouts
 from pycangui.xcp.a2l import A2l
 from pycangui.xcp.manager import XcpManager
@@ -115,6 +118,11 @@ FILE = """
     /begin AXIS_DESCR STD_AXIS Speed NO_COMPU_METHOD 4 0 9000 /end AXIS_DESCR
   /end CHARACTERISTIC
   /begin CHARACTERISTIC Cube "" CUBOID 0xB00 RL_COLUMNS 0 NO_COMPU_METHOD 0 255
+  /end CHARACTERISTIC
+  /begin CHARACTERISTIC Cube3 "" CUBOID 0xC00 RL_COLUMNS 0 NO_COMPU_METHOD 0 255
+    /begin AXIS_DESCR FIX_AXIS Speed NO_COMPU_METHOD 2 0 9 FIX_AXIS_PAR_DIST 0 1 2 /end AXIS_DESCR
+    /begin AXIS_DESCR FIX_AXIS Load NO_COMPU_METHOD 3 0 9 FIX_AXIS_PAR_DIST 0 1 3 /end AXIS_DESCR
+    /begin AXIS_DESCR COM_AXIS Temp NO_COMPU_METHOD 3 -100 100 AXIS_PTS_REF Shared /end AXIS_DESCR
   /end CHARACTERISTIC
 
   /begin MEASUREMENT Pressure "" UWORD lookup 0 0 0 4 ECU_ADDRESS 0x1000 /end MEASUREMENT
@@ -242,6 +250,17 @@ def test_a_curve_rescaled_by_rescale_pairs_is_read_against_its_places(a2l):
     assert table.axes[0].fixed == (0, 1, 2, 3) and table.sizes == (4,)
 
 
+def test_a_cuboid_is_a_map_for_each_z_point_one_after_the_other(a2l):
+    cube = a2l.parameters["Cube3"]
+    assert cube.readable, cube.unreadable
+    assert [a.letter for a in cube.axes] == ["X", "Y", "Z"]
+    assert cube.sizes == (2, 3, 3) and cube.count == 18
+    # Each map by columns, as a map is: y fastest, then x, then the next z.
+    assert a2l.find("Cube3[1][2][0]").address == 0xC00 + 1 * 3 + 2
+    assert a2l.find("Cube3[0][0][2]").address == 0xC00 + 2 * 6
+    assert a2l.find("Cube3[1][2][2]").writable
+
+
 def test_one_value_of_a_map_is_written_like_one_of_an_array(a2l):
     cell = a2l.find("ByRows[0][0]")
     assert cell.writable and cell.conversion.unit == "deg"
@@ -343,6 +362,38 @@ def test_an_axis_point_kept_with_the_curve_is_written_where_it_lives(demo):
     manager.write("IdleCurve:x[1]", "5")
     address = 0x2102 + 2
     wait_until(lambda: struct.unpack_from(f"{order}h", slave.memory, address)[0] == 5)
+
+
+def test_a_cuboid_is_read_and_a_value_written(demo):
+    manager, slave, values, _order = demo
+    manager.read("IgnitionCorrection")
+    wait_until(lambda: "IgnitionCorrection[2][1][1]" in values)
+    across, down, deep = xcp_slave.CORRECTION_SIZES
+    for x, y, z in product(range(across), range(down), range(deep)):
+        expected = xcp_slave.correction(x, y, z) / 2  # stored in half degrees
+        assert values[f"IgnitionCorrection[{x}][{y}][{z}]"] == pytest.approx(expected)
+    manager.unlock(0x01)
+    manager.write("IgnitionCorrection[2][0][1]", "7.5")
+    at = xcp_slave.IGNITION_CORRECTION + (1 * down + 0) * across + 2
+    wait_until(lambda: slave.memory[at] == 15)
+
+
+def test_the_pane_shows_a_cuboid_a_map_at_a_time(demo):
+    from pycangui.ui.xcp_table import TableWindow
+
+    manager, _slave, values, _order = demo
+    window = TableWindow(manager, "IgnitionCorrection", lambda _name, _text: True)
+    assert window.z_choice.isVisibleTo(window) and window.z_choice.count() == 2
+    manager.read("IgnitionCorrection")
+    wait_until(lambda: "IgnitionCorrection[2][1][1]" in values)
+    shown = {item.data(ROLE_NAME) for item in window._cells.values()}
+    assert "IgnitionCorrection[2][1][0]" in shown and "IgnitionCorrection[2][1][1]" not in shown
+    assert len(window._series) == 2, "a line for each load, at the first temperature"
+    window.z_choice.setCurrentIndex(1)
+    shown = {item.data(ROLE_NAME) for item in window._cells.values()}
+    assert "IgnitionCorrection[2][1][1]" in shown and "IgnitionCorrection[2][1][0]" not in shown
+    expected = xcp_slave.correction(2, 1, 1) / 2
+    assert float(window._cells["IgnitionCorrection[2][1][1]"].text()) == pytest.approx(expected)
 
 
 def test_the_pane_opens_a_map_as_a_table(demo):
