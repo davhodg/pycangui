@@ -43,10 +43,11 @@ from pycangui.ui.xcp_pages import PagesTab
 from pycangui.ui.xcp_sets import SetActions
 from pycangui.ui.xcp_table import TableWindow
 from pycangui.ui.xcp_transfer import TransferTab
-from pycangui.xcp import RESOURCE_CAL
+from pycangui.xcp import ID_NAMES, RESOURCE_CAL
 from pycangui.xcp.manager import XcpManager
 
 ROLE_NAME = Qt.UserRole
+A2L_FILTER = "A2L (*.a2l);;All files (*)"
 UNLOCK_TIP = (
     "GET_SEED and UNLOCK for the calibration resource, which most\n"
     "slaves want before a value can be written. The key comes from\n"
@@ -510,6 +511,28 @@ class XcpView(QWidget):
             "the identifiers stay as they are."
         )
         self.remove_a2l_action.triggered.connect(lambda _checked=False: self._remove_a2l())
+        # What GET_ID gives: the A2L file itself, where the slave holds it,
+        # and what the slave says it is, kind by kind. XCP only.
+        a2l_menu.addSeparator()
+        self.fetch_a2l_action = icons.beside(
+            a2l_menu.addAction("Load from the slave..."), icons.DOWNLOAD
+        )
+        self.fetch_a2l_action.setToolTip(
+            "Upload the A2L the slave holds, with GET_ID, save it, and load it.\n"
+            "Few slaves hold their own; one that does not says so."
+        )
+        self.fetch_a2l_action.triggered.connect(lambda _checked=False: self._fetch_a2l())
+        self.ask_menu = a2l_menu.addMenu("Ask the slave")
+        self.ask_menu.setToolTipsVisible(True)
+        self.ask_menu.menuAction().setToolTip(
+            "GET_ID: what the slave says it is, one kind at a time, in the output.\n"
+            "Which kinds a slave answers is up to it."
+        )
+        for kind, name in ID_NAMES.items():
+            action = self.ask_menu.addAction(name)
+            action.triggered.connect(lambda _checked=False, k=kind: self.manager.identify(k))
+        manager.a2l_fetched.connect(self._on_fetched)
+        manager.connected.connect(lambda _on: self._show_get_id())
         #: Calibration sets, saved, loaded and compared: under the same button,
         #: since they are the A2L's characteristics.
         self.sets = SetActions(self, manager, a2l_menu, self._shown_names)
@@ -602,6 +625,8 @@ class XcpView(QWidget):
         self.station.setVisible(wanted)
         self.station_label.setVisible(wanted)
         self.find_btn.setVisible(self.manager.protocol == "XCP")
+        if hasattr(self, "ask_menu"):
+            self._show_get_id()
         if hasattr(self, "from_a2l"):
             self._whose_ids()  # the A2L's are XCP's, and no use to a CCP engine
 
@@ -745,13 +770,33 @@ class XcpView(QWidget):
         if active:
             self.page_label.setText(f"Page: {self.manager.pages_on()}")
 
+    def _show_get_id(self) -> None:
+        """GET_ID's menu items: for an XCP slave, once connected."""
+        xcp = self.manager.protocol == "XCP"
+        for action in (self.fetch_a2l_action, self.ask_menu.menuAction()):
+            action.setVisible(xcp)
+            action.setEnabled(self.manager.is_connected)
+
+    def _fetch_a2l(self) -> None:
+        path = folders.save_file(
+            self, self.ctx, folders.A2L, "Save the slave's A2L as", A2L_FILTER, self.ctx.user_dir
+        )
+        if path:
+            self.manager.fetch_a2l(path)
+
+    @Slot(str)
+    def _on_fetched(self, path: str) -> None:
+        """The slave's A2L is saved: loaded as one chosen with Load would be."""
+        self._use_a2l(path)
+
     def _load_a2l(self) -> None:
         path = folders.open_file(
-            self, self.ctx, folders.A2L, "Load A2L", "A2L (*.a2l);;All files (*)", self.ctx.user_dir
+            self, self.ctx, folders.A2L, "Load A2L", A2L_FILTER, self.ctx.user_dir
         )
-        if not path:
-            return
+        if path:
+            self._use_a2l(path)
 
+    def _use_a2l(self, path: str) -> None:
         value = keep_file.offer_and_load(self, self.ctx, path, workspace_files.A2L, self.load_a2l)
         if value is not None:
             self.ctx.settings.set("xcp.a2l", value)

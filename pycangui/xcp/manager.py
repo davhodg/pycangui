@@ -39,6 +39,8 @@ from pycangui.xcp import (
     ERR_OUT_OF_RANGE,
     EV_ECU_STATE_CHANGE,
     EV_SESSION_TERMINATED,
+    ID_A2L_FILE,
+    ID_NAMES,
     REQUEST_CLEAR_CAL_LOST,
     REQUEST_CLEAR_DAQ_LOST,
     RESOURCE_CAL,
@@ -107,6 +109,9 @@ class FlashOptions:
     reset: bool = False
     #: Write the file's bytes that are in no area too.
     outside_too: bool = False
+    #: Code downloaded to the slave before programming, each segment after
+    #: a PROGRAM_PREPARE: a flash driver, for a slave that needs one.
+    driver: images.Image | None = None
 
 
 class _CancelledError(Exception):
@@ -152,6 +157,10 @@ class XcpManager(QObject):
     _session_over = Signal()
     #: The slaves GET_SLAVE_ID found, as a list of FoundSlave.
     slaves_found = Signal(object)
+    #: The slave's flash sectors, as areas for the Transfer tab.
+    sectors_found = Signal(object)
+    #: Where the A2L uploaded from the slave was saved.
+    a2l_fetched = Signal(str)
 
     def __init__(self, bus: BusManager, hooks: Hooks, signals: SignalHub, ctx: Context) -> None:
         super().__init__()
@@ -521,6 +530,67 @@ class XcpManager(QObject):
             return f"{self.protocol}: {len(found)} slave(s) found: {listed}"
 
         self._submit("Find slaves", fn)
+
+    def identify(self, kind: int) -> None:
+        """GET_ID of one kind, said in the output."""
+        name = ID_NAMES.get(kind, f"type {kind}")
+
+        def fn() -> str:
+            text = self.engine.get_id(kind)
+            if not text:
+                return f"{self.protocol}: GET_ID: the slave gives no {name}"
+            return f"{self.protocol}: GET_ID {name}: {text}"
+
+        self._submit("GET_ID", fn)
+
+    def fetch_a2l(self, path: str) -> None:
+        """GET_ID for the A2L file itself, uploaded and saved at ``path``.
+        Told by ``a2l_fetched``."""
+
+        def fn() -> str:
+            data = self.engine.get_id_bytes(ID_A2L_FILE)
+            if not data:
+                return f"{self.protocol}: the slave does not hold its A2L"
+            Path(path).write_bytes(data)
+            self.a2l_fetched.emit(path)
+            return f"{self.protocol}: the slave's A2L, {len(data)} bytes, saved as {path}"
+
+        self._submit("GET_ID", fn)
+
+    def read_sectors(self) -> None:
+        """GET_PGM_PROCESSOR_INFO, then GET_SECTOR_INFO for each sector it
+        counts: the slave's own flash layout, told by ``sectors_found``."""
+
+        def fn() -> str:
+            pgm = self.engine.pgm_processor()
+            if pgm is None:
+                return f"{self.protocol}: the slave does not say how it is programmed"
+            sectors = [self.engine.sector(n) for n in range(pgm.max_sectors)]
+            areas = [
+                Area(
+                    s.name,
+                    s.address,
+                    s.size,
+                    s.clear_order,
+                    s.program_order,
+                    source="slave",
+                    method=s.method,
+                )
+                for s in sectors
+            ]
+            if self.a2l is not None:
+                areas = [self.a2l.formatted(area) for area in areas]
+            self.sectors_found.emit(areas)
+            return f"{self.protocol}: {len(areas)} sector(s) from the slave{self._pgm_said(pgm)}"
+
+        self._submit("Sectors", fn)
+
+    @staticmethod
+    def _pgm_said(pgm) -> str:
+        said = "" if pgm.absolute else "; it programs by block sequence only, which is not done"
+        if required := pgm.required():
+            said += "; its data must be " + " and ".join(required)
+        return said
 
     def store_calibration(self) -> None:
         """Have the slave save its calibration to non-volatile memory, which it
@@ -1611,6 +1681,9 @@ class XcpManager(QObject):
             if options.write_with == PROGRAM:
                 if options.unlock:
                     said(f"{label}: {self._unlock_now(engine.pgm_resource)}")
+                self._check_pgm(label)
+                if options.driver is not None:
+                    self._prepare(label, options.driver)
                 engine.program_start()
                 if options.clear:
                     for n, area in enumerate(plan.clears):
@@ -1624,8 +1697,13 @@ class XcpManager(QObject):
                     said(f"{label}: {self._unlock_now(RESOURCE_CAL)}")
                 write = engine.write
             done, total = 0, plan.size
+            by_name = {area.name: area for area in plan.clears}
             for name, runs in groupby(plan.runs, key=lambda r: r.area):
                 written = 0
+                if options.write_with == PROGRAM:
+                    # Formatted as its own area says, or plain.
+                    area = by_name.get(name)
+                    engine.set_program_format(area.format if area is not None else None)
                 for run in runs:
                     for piece in plans.chunks(run):
                         self._step()
@@ -1636,7 +1714,16 @@ class XcpManager(QObject):
                 if options.write_with == PROGRAM:
                     engine.program_end()
                 said(f"{label}: wrote {written} bytes to {name}")
-            verified = self._verify(plan.runs, options) if options.verify != VERIFY_NONE else ""
+            if options.write_with == PROGRAM:
+                engine.set_program_format(None)
+            runs = plan.runs
+            if options.write_with == PROGRAM:
+                # Compressed or encrypted data is not what ends up in memory.
+                formatted = {name for name, area in by_name.items() if not area.format.plain}
+                runs = [r for r in plan.runs if r.area not in formatted]
+                if len(runs) < len(plan.runs) and options.verify != VERIFY_NONE:
+                    said(f"{label}: areas sent compressed or encrypted are not verified")
+            verified = self._verify(runs, options) if options.verify != VERIFY_NONE and runs else ""
             if options.reset and options.write_with == PROGRAM:
                 engine.program_reset()
                 self.set_connected(False)
@@ -1644,6 +1731,31 @@ class XcpManager(QObject):
             return f"{label}: {done} bytes in {len(plan.clears)} area(s){verified}"
 
         self._transfer(label, fn)
+
+    def _check_pgm(self, label: str) -> None:
+        """What the slave, or else the A2L, says of programming: one that
+        programs only by block sequence is not programmed at all."""
+        pgm = self.engine.pgm_processor()
+        if pgm is None and self.a2l is not None and self.protocol == "XCP":
+            pgm = self.a2l.pgm_processor  # XCP's IF_DATA, nothing to CCP
+        if pgm is None:
+            return
+        if not pgm.absolute:
+            raise UnsupportedError(
+                "the slave programs by block sequence only (functional mode), which is not done"
+            )
+        if required := pgm.required():
+            self.result.emit(f"{label}: the slave says its data must be {' and '.join(required)}")
+
+    def _prepare(self, label: str, driver: images.Image) -> None:
+        """PROGRAM_PREPARE and DOWNLOAD for each segment of a flash driver."""
+        for segment in driver.segments:
+            self._step()
+            self.engine.program_prepare(segment.address, len(segment.data))
+            self.engine.write(segment.address, segment.data)
+            self.result.emit(
+                f"{label}: flash driver, 0x{segment.address:X}+0x{len(segment.data):X}, downloaded"
+            )
 
     def _verify(self, runs, options: FlashOptions) -> str:
         if options.verify == VERIFY_READ_BACK:

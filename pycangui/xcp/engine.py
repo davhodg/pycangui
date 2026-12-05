@@ -36,13 +36,17 @@ from pycangui.xcp import (
     CMD_GET_ID,
     CMD_GET_PAG_PROCESSOR_INFO,
     CMD_GET_PAGE_INFO,
+    CMD_GET_PGM_PROCESSOR_INFO,
+    CMD_GET_SECTOR_INFO,
     CMD_GET_SEED,
     CMD_GET_SEGMENT_INFO,
     CMD_GET_SEGMENT_MODE,
     CMD_GET_STATUS,
     CMD_PROGRAM,
     CMD_PROGRAM_CLEAR,
+    CMD_PROGRAM_FORMAT,
     CMD_PROGRAM_NEXT,
+    CMD_PROGRAM_PREPARE,
     CMD_PROGRAM_RESET,
     CMD_PROGRAM_START,
     CMD_SET_CAL_PAGE,
@@ -63,6 +67,7 @@ from pycangui.xcp import (
     ERROR_CODES,
     EV_CMD_PENDING,
     EVENT_CODES,
+    ID_A2L_NAME,
     PAG_FREEZE,
     PAGE_ALL,
     PAGE_ECU,
@@ -78,6 +83,9 @@ from pycangui.xcp import (
     SESSION_STORE_CAL,
     CalPage,
     ConnectInfo,
+    PgmProcessor,
+    ProgramFormat,
+    Sector,
     Session,
     daq,
 )
@@ -187,6 +195,8 @@ REPEATED = {
     CMD_PROGRAM_START,
     CMD_PROGRAM_CLEAR,
     CMD_PROGRAM,
+    CMD_GET_PGM_PROCESSOR_INFO,
+    CMD_GET_SECTOR_INFO,
     CMD_GET_PAG_PROCESSOR_INFO,
     CMD_GET_SEGMENT_INFO,
     CMD_GET_PAGE_INFO,
@@ -215,6 +225,10 @@ _NAMES = {
     CMD_PROGRAM: "PROGRAM",
     CMD_PROGRAM_NEXT: "PROGRAM_NEXT",
     CMD_PROGRAM_RESET: "PROGRAM_RESET",
+    CMD_GET_PGM_PROCESSOR_INFO: "GET_PGM_PROCESSOR_INFO",
+    CMD_GET_SECTOR_INFO: "GET_SECTOR_INFO",
+    CMD_PROGRAM_PREPARE: "PROGRAM_PREPARE",
+    CMD_PROGRAM_FORMAT: "PROGRAM_FORMAT",
     CMD_GET_PAG_PROCESSOR_INFO: "GET_PAG_PROCESSOR_INFO",
     CMD_GET_SEGMENT_INFO: "GET_SEGMENT_INFO",
     CMD_GET_PAGE_INFO: "GET_PAGE_INFO",
@@ -229,9 +243,8 @@ _NAMES = {
 MOST_ELEMENTS = 255
 #: What a command's first packet is followed by in a block of them.
 _NEXT = {CMD_DOWNLOAD: CMD_DOWNLOAD_NEXT, CMD_PROGRAM: CMD_PROGRAM_NEXT}
-#: GET_ID's request types: text, and the A2L's name without its path.
-ID_TEXT = 0
-ID_A2L_NAME = 1
+#: GET_SECTOR_INFO's modes: the sector's start address, its length, and its name.
+SECTOR_START, SECTOR_LENGTH, SECTOR_NAME = 0, 1, 2
 
 
 class UnsupportedError(Exception):
@@ -334,8 +347,33 @@ class XcpEngine(ABC):
         """End the programming session and reset the slave."""
         raise UnsupportedError(f"{self.protocol} has no reset after programming")
 
+    def pgm_processor(self) -> PgmProcessor | None:
+        """What the slave says of programming (XCP GET_PGM_PROCESSOR_INFO);
+        None where it says nothing."""
+        return None
+
+    def sector(self, number: int) -> Sector:
+        """One flash sector as the slave describes it (XCP GET_SECTOR_INFO)."""
+        raise UnsupportedError(f"{self.protocol} cannot be asked for its sectors")
+
+    def program_prepare(self, address: int, size: int, extension: int = 0) -> None:
+        """Say that code is about to be downloaded to *address*, to program
+        with (XCP PROGRAM_PREPARE). The code itself goes with ``write``."""
+        raise UnsupportedError(f"{self.protocol} has no PROGRAM_PREPARE")
+
+    def set_program_format(self, fmt: ProgramFormat | None) -> None:
+        """How the data ``program`` is given next is formatted (XCP
+        PROGRAM_FORMAT); None, or plain, for unmodified data."""
+        if fmt is not None and not fmt.plain:
+            raise UnsupportedError(f"{self.protocol} has no PROGRAM_FORMAT")
+
     def get_id(self, kind: int = ID_A2L_NAME) -> str:
         """GET_ID: what the slave calls itself, or its A2L. Optional."""
+        raise UnsupportedError(f"{self.protocol} has no GET_ID")
+
+    def get_id_bytes(self, kind: int) -> bytes:
+        """GET_ID's identification as the slave sends it: for the A2L file
+        itself, which is not a line of text."""
         raise UnsupportedError(f"{self.protocol} has no GET_ID")
 
     # --- the session: optional -------------------------------------------------------------
@@ -902,6 +940,7 @@ class NativeCanEngine(XcpEngine):
         address: int,
         extension: int,
         blocks: tuple[bool, int, int] = (False, 0, 0),
+        repeat: bool = True,
     ) -> None:
         """DOWNLOAD or PROGRAM: the count in elements, the data on an element's
         boundary -- after two bytes of padding when elements are four bytes.
@@ -934,6 +973,7 @@ class NativeCanEngine(XcpEngine):
                 then=packets[1:],
                 gap=min_st / 10_000,
                 mta=(address + at, extension),
+                repeat=repeat,
             )
 
     def write(self, address: int, data: bytes, extension: int = 0) -> None:
@@ -952,17 +992,21 @@ class NativeCanEngine(XcpEngine):
         """GET_ID: the answer says how long the identification is and whether it
         is in the answer itself; on CAN it hardly ever fits, and is uploaded
         from where the slave has put the MTA."""
+        data = self.get_id_bytes(kind)
+        return data.split(b"\x00", 1)[0].decode("latin-1").strip()
+
+    def get_id_bytes(self, kind: int) -> bytes:
         r = self.command(CMD_GET_ID, bytes([kind]))
         order = ">I" if self._big_endian else "<I"
         length = struct.unpack(order, r[3:7])[0] if len(r) >= 7 else 0
         if not length:
-            return ""
+            return b""  # the slave has none of this kind
         if r[0] & 0x02:
-            # COMPRESSED_ENCRYPTED: bytes only the slave's own tool can read.
+            # COMPRESSED_ENCRYPTED: bytes only the slave maker's own function
+            # can read, allowed for the A2L file alone.
             self._say("GET_ID's answer is compressed or encrypted, and is not read")
-            return ""
-        data = r[7 : 7 + length] if r[0] & 0x01 else self._upload(length)
-        return data.split(b"\x00", 1)[0].decode("latin-1")
+            return b""
+        return r[7 : 7 + length] if r[0] & 0x01 else self._upload(length)
 
     # --- the session ----------------------------------------------------------
     def session(self) -> Session:
@@ -1045,9 +1089,67 @@ class NativeCanEngine(XcpEngine):
 
     def program(self, address: int, data: bytes, extension: int = 0) -> None:
         self._set_mta(address, extension)
+        fmt = self._program_format
+        if fmt is not None:
+            # After SET_MTA, which ends the format before it: compression,
+            # encryption, programming method, access method.
+            payload = bytes([fmt.compression, fmt.encryption, fmt.method, fmt.access])
+            self.command(CMD_PROGRAM_FORMAT, payload)
         self._send_elements(
-            CMD_PROGRAM, data, self._max_cto_pgm, address, extension, self._pgm_block
+            CMD_PROGRAM,
+            data,
+            self._max_cto_pgm,
+            address,
+            extension,
+            self._pgm_block,
+            # Compressed or encrypted bytes do not move the MTA one for one,
+            # so a lost answer cannot be put right by sending from an address.
+            repeat=fmt is None,
         )
+
+    #: PROGRAM_FORMAT sent before each PROGRAM, or None for plain data.
+    _program_format: ProgramFormat | None = None
+
+    def set_program_format(self, fmt: ProgramFormat | None) -> None:
+        self._program_format = None if fmt is None or fmt.plain else fmt
+
+    def pgm_processor(self) -> PgmProcessor | None:
+        """GET_PGM_PROCESSOR_INFO, optional: None from a slave without it."""
+        try:
+            # PGM_PROPERTIES, MAX_SECTOR
+            r = self.command(CMD_GET_PGM_PROCESSOR_INFO)
+        except XcpError as exc:
+            if exc.code != ERR_CMD_UNKNOWN:
+                raise
+            return None
+        return PgmProcessor(r[0] if r else 0, r[1] if len(r) > 1 else 0)
+
+    def sector(self, number: int) -> Sector:
+        """GET_SECTOR_INFO three times: the start address, the length, then
+        the name, which the slave puts the MTA at to be uploaded."""
+        order = ">I" if self._big_endian else "<I"
+        # Clear and program sequence numbers, programming method, the DWORD asked.
+        r = self.command(CMD_GET_SECTOR_INFO, bytes([SECTOR_START, number]))
+        clear, program, method = r[0], r[1], r[2]
+        address = struct.unpack(order, r[3:7])[0]
+        r = self.command(CMD_GET_SECTOR_INFO, bytes([SECTOR_LENGTH, number]))
+        size = struct.unpack(order, r[3:7])[0]
+        name = ""
+        try:
+            r = self.command(CMD_GET_SECTOR_INFO, bytes([SECTOR_NAME, number]))
+            if r and r[0]:
+                name = self._upload(r[0]).split(b"\x00", 1)[0].decode("latin-1").strip()
+        except (XcpError, TimeoutError):
+            pass  # a sector without a name is still a sector
+        return Sector(number, name or f"sector {number}", address, size, clear, program, method)
+
+    def program_prepare(self, address: int, size: int, extension: int = 0) -> None:
+        self._set_mta(address, extension)
+        # Not used, then the code's size in elements, a WORD.
+        elements = -(-size // self._granularity)
+        if elements > 0xFFFF:
+            raise ValueError(f"PROGRAM_PREPARE takes at most 0xFFFF elements, not 0x{elements:X}")
+        self.command(CMD_PROGRAM_PREPARE, b"\x00" + self._word(elements), mta=(address, extension))
 
     def program_end(self) -> None:
         # A PROGRAM of nothing is how XCP says a memory segment is complete.

@@ -141,6 +141,14 @@ through a pointer (`ADDRESS_TYPE`) is listed and not read. The demo's
 is reported at startup and then sits there marked *(missing)*. **Reload** reads it
 again, after a new build has written it.
 
+Two more entries under the **A2L** button ask a connected XCP slave with GET_ID.
+**Load from the slave...** uploads the A2L the slave holds, saves it where you
+choose, and loads it as **Load...** would; few slaves hold their own, and one that
+does not says so. **Ask the slave** has the other things GET_ID can be asked for,
+one at a time -- its text, its A2L's name, path or URL, its EPK, its ECU, its POD
+system id -- and the output says what it answered. Which of them a slave answers
+is up to it.
+
 The file is watched while it is loaded, and when it is changed on disk -- once
 it has been left alone for a second, and only if what is in it is different --
 you are asked whether to read it again. *No* is not asked again until it
@@ -263,6 +271,8 @@ The A2L is not always right, and not always there, so the table can be changed:
 - untick an area to leave it alone;
 - edit an area's address, size or either order;
 - **Add** an area the A2L does not list;
+- **From slave** asks an XCP slave for its own sectors, with GET_PGM_PROCESSOR_INFO
+  and GET_SECTOR_INFO, names and orders and all, and makes them the areas;
 - **From file** makes the file's own segments the areas, to flash it as it is;
 - **Write bytes in no area too** sends the file's bytes that no area covers,
   each run of them as an area of its own, after the rest. Without it they are
@@ -291,6 +301,24 @@ file's areas back.
 - **Reset after** sends PROGRAM_RESET, so the slave starts what it was given.
   It is XCP only, since CCP has no reset, and the pane is disconnected
   afterwards.
+- **Flash driver** is code some slaves need in their RAM before they can
+  program their flash. Each segment of the file chosen -- Intel HEX or
+  S-record, so it says where it goes -- is announced with PROGRAM_PREPARE and
+  downloaded, before PROGRAM_START. Most slaves need none, and it is left empty.
+
+Before programming, the slave is asked how it programs
+(GET_PGM_PROCESSOR_INFO), or the A2L's `PGM` block is taken for one that will
+not say. One that programs only by block sequence (functional mode) is not
+programmed: pycangui sends physical addresses. One that insists on compressed or
+encrypted data says so in the log.
+
+Compressed or encrypted data is the file's, not pycangui's doing: the file is
+sent as it is, and the slave told which methods it is in with PROGRAM_FORMAT.
+They come from the A2L -- the sector's programming method, and the compression
+and encryption of the XCP `SEGMENT` of the memory segment it is in -- and
+an area with none is sent without PROGRAM_FORMAT, as most are. Such an area is
+not verified, since what the slave stores is not the bytes sent. The demo slave
+takes one encryption, every byte inverted, to show it working.
 
 Programming asks first, once a session, and says what will be erased and
 written, in order. *Cancel* stops after the piece being sent now. Polling waits
@@ -298,7 +326,8 @@ while a transfer runs, and the DAQ lists are stopped and started again after
 it, set up afresh since a reset loses them. The demo device's XCP and CCP slaves have flash from
 0x4000: erased to FF, and programming can only turn ones into zeros, as real
 flash does. Their checksums are CRC_32 over XCP and ADD_12 over CCP, as the
-demo A2L says, in blocks of up to 0x100 bytes.
+demo A2L says, in blocks of up to 0x100 bytes. The XCP slave takes a flash
+driver from 0x3000.
 
 ## Calibration sets
 

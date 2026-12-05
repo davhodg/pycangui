@@ -82,6 +82,10 @@ FROM_FILE_TIP = (
     "One area for each segment of the chosen file, so the file is flashed\n"
     "as it is, whatever the A2L says."
 )
+FROM_SLAVE_TIP = (
+    "Ask the slave for its flash sectors, with GET_PGM_PROCESSOR_INFO and\n"
+    "GET_SECTOR_INFO, and make them the areas. XCP only, and optional there."
+)
 ADD_TIP = "An area the A2L does not list, to be typed in."
 OUTSIDE_TIP = (
     "Write the file's bytes that are in no area too, each run of them as an\n"
@@ -108,6 +112,12 @@ CHECKSUM_TIP = (
     "that is the one an XCP slave says it used, or else the one the A2L\n"
     "names: XCP's CHECKSUM block, or CHECKSUM_PARAM in CCP's TP_BLOB, whose\n"
     "procedure numbers are XCP's. Choose one to override both."
+)
+DRIVER_TIP = (
+    "Code the slave needs in its RAM before it can program its flash: each\n"
+    "segment is announced with PROGRAM_PREPARE and downloaded, before\n"
+    "PROGRAM_START. An Intel HEX or S-record file, which says where it goes.\n"
+    "Leave it empty for a slave that needs none, which is most."
 )
 RESET_TIP = "PROGRAM_RESET once it is done, so the slave starts what it was given. XCP only."
 CANCEL_TIP = (
@@ -169,6 +179,9 @@ class TransferTab(QWidget):
         self.from_file = icons.beside(QPushButton("From file"), icons.OPEN)
         self.from_file.setToolTip(FROM_FILE_TIP)
         self.from_file.clicked.connect(self._areas_from_file)
+        self.from_slave = icons.beside(QPushButton("From slave"), icons.SEARCH)
+        self.from_slave.setToolTip(FROM_SLAVE_TIP)
+        self.from_slave.clicked.connect(manager.read_sectors)
         add = icons.beside(QPushButton("Add"), icons.ADD)
         add.setToolTip(ADD_TIP)
         add.clicked.connect(self._add_area)
@@ -205,6 +218,12 @@ class TransferTab(QWidget):
                 self.checksum.addItem(name, kind)
         self.reset = QCheckBox("Reset after")
         self.reset.setToolTip(RESET_TIP)
+        self.driver = QLineEdit()
+        self.driver.setPlaceholderText("None: Intel HEX or S-record")
+        self.driver.setToolTip(DRIVER_TIP)
+        self.driver_browse = icons.beside(QPushButton("Browse..."), icons.BROWSE)
+        self.driver_browse.setToolTip("Choose the flash driver on this computer")
+        self.driver_browse.clicked.connect(self._browse_driver)
 
         self.start = icons.beside(QPushButton("Program"), icons.DOWNLOAD)
         self.start.clicked.connect(self._start)
@@ -231,7 +250,15 @@ class TransferTab(QWidget):
         layout.addLayout(row("Operation", self.operation))
         layout.addLayout(row("File", self.local, browse, "Address", self.address, stretch=1))
         layout.addLayout(
-            row(QLabel("Areas"), self.from_a2l, self.from_file, add, self.remove, self.outside)
+            row(
+                QLabel("Areas"),
+                self.from_a2l,
+                self.from_slave,
+                self.from_file,
+                add,
+                self.remove,
+                self.outside,
+            )
         )
         layout.addWidget(self.table, 1)
         layout.addWidget(self.summary)
@@ -246,6 +273,7 @@ class TransferTab(QWidget):
                 self.reset,
             )
         )
+        layout.addLayout(row("Flash driver", self.driver, self.driver_browse, stretch=1))
         layout.addLayout(row(self.start, self.bar, self.stop, stretch=1))
 
         for key, widget in (
@@ -255,6 +283,7 @@ class TransferTab(QWidget):
             ("xcp.transfer.verify", self.verify),
             ("xcp.transfer.checksum", self.checksum),
             ("xcp.transfer.reset", self.reset),
+            ("xcp.transfer.driver", self.driver),
         ):
             remember(ctx, key, widget)
         self.operation.currentIndexChanged.connect(lambda _i: self._on_operation())
@@ -263,6 +292,7 @@ class TransferTab(QWidget):
         manager.transferring.connect(self._on_transferring)
         manager.connected.connect(lambda _on: self._on_operation())
         manager.a2l_loaded.connect(lambda _n: self._a2l_changed())
+        manager.sectors_found.connect(self._areas_from_slave)
 
         saved = ctx.settings.get(EDITED_KEY)
         if saved:
@@ -289,6 +319,8 @@ class TransferTab(QWidget):
         self.reset.setEnabled(
             op == PROGRAM and bool(getattr(self.manager.engine, "can_reset", False))
         )
+        self.driver.setEnabled(op == PROGRAM)
+        self.driver_browse.setEnabled(op == PROGRAM)
         self.start.setText(dict(OPERATIONS)[op].split(" (")[0])
         pictures = {"upload": icons.UPLOAD, "checksum": icons.CALCULATE}
         icons.beside(self.start, pictures.get(op, icons.DOWNLOAD))
@@ -299,6 +331,7 @@ class TransferTab(QWidget):
         busy = self.manager.is_transferring
         ready = self.manager.is_connected and not busy
         self.start.setEnabled(ready)
+        self.from_slave.setEnabled(ready)
         self.start.setToolTip("" if self.manager.is_connected else NOT_CONNECTED_TIP)
         self.stop.setEnabled(busy)
         self.operation.setEnabled(not busy)
@@ -329,6 +362,22 @@ class TransferTab(QWidget):
         if path:
             self.local.setText(path)
             self._reload_image()
+
+    def _browse_driver(self) -> None:
+        path = folders.open_file(
+            self, self.ctx, folders.IMAGE, "Flash driver", images.READ_FILTER, self.ctx.user_dir
+        )
+        if path:
+            self.driver.setText(path)
+
+    def _driver(self) -> images.Image | None:
+        """The flash driver chosen, read now; None for none."""
+        path = self.driver.text().strip()
+        if not path:
+            return None
+        if images.looks_binary(path):
+            raise images.ImageError("a flash driver needs its addresses: Intel HEX or S-record")
+        return images.read(path, None)
 
     def _reload_image(self) -> None:
         """Read the chosen file now, so what it holds is in the table before anything is sent."""
@@ -362,6 +411,13 @@ class TransferTab(QWidget):
         self._fill(areas)
         if said:
             self._say(f"Transfer: {len(areas)} area(s) from the A2L")
+
+    @Slot(object)
+    def _areas_from_slave(self, areas: list[Area]) -> None:
+        if not areas:
+            return
+        self._fill(areas)
+        self._edited()
 
     def _areas_from_file(self) -> None:
         if self._image is None:
@@ -468,6 +524,9 @@ class TransferTab(QWidget):
                 memory=old.memory if old else "",
                 source=self.table.item(r, COL_FROM).text(),
                 extension=old.extension if old else 0,
+                method=old.method if old else 0,
+                compression=old.compression if old else 0,
+                encryption=old.encryption if old else 0,
             )
         except (AttributeError, ValueError):
             return None
@@ -530,7 +589,11 @@ class TransferTab(QWidget):
         if self._image is None:
             self._say("Transfer: no file to send")
             return
-        options = self.options()
+        try:
+            options = self.options()
+        except images.ImageError as exc:
+            self._say(f"Transfer: flash driver: {exc}")
+            return
         plan = self.manager.plan(self._image, areas, options.outside_too)
         if not plan.runs:
             self._say("Transfer: nothing in the file is inside the areas ticked")
@@ -549,6 +612,7 @@ class TransferTab(QWidget):
             checksum_kind=self.checksum.currentData(),
             reset=self.reset.isEnabled() and self.reset.isChecked(),
             outside_too=self.outside.isChecked(),
+            driver=self._driver() if op == PROGRAM else None,
         )
 
     def _agree(self, op: str, plan) -> bool:
@@ -577,6 +641,9 @@ def _area_to_settings(area: Area) -> dict:
         "write": area.program_order,
         "from": area.source,
         "extension": area.extension,
+        "method": area.method,
+        "compression": area.compression,
+        "encryption": area.encryption,
     }
 
 
@@ -594,6 +661,9 @@ def _areas_from_settings(saved) -> tuple[list[Area], list[bool]]:
                     int(entry.get("write", 0)),
                     source=str(entry.get("from", "typed")),
                     extension=int(entry.get("extension", 0)),
+                    method=int(entry.get("method", 0)),
+                    compression=int(entry.get("compression", 0)),
+                    encryption=int(entry.get("encryption", 0)),
                 )
             )
         except (KeyError, TypeError, ValueError, AttributeError):

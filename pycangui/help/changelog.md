@@ -21,6 +21,8 @@ since the last version, and comes out in the next one.
 - Axis points stored as differences (`DEPOSIT DIFFERENCE`) are read as the points they add up to, and one written keeps the points after it.
 - Cuboids, three-dimensional maps, read and written, their table a map at a time for the Z point chosen; the demo has one.
 - XCP DAQ from a slave that does not describe its DAQ, from the A2L's `DAQ` block; and DAQ lists on identifiers of their own, from the A2L's `XCP_ON_CAN` and the slave's GET_DAQ_ID.
+- XCP: *From slave* on the Transfer tab reads the slave's flash sectors (GET_PGM_PROCESSOR_INFO, GET_SECTOR_INFO); a flash driver can be downloaded with PROGRAM_PREPARE; areas the A2L says are compressed or encrypted go with PROGRAM_FORMAT.
+- XCP: GET_ID of every kind under the *A2L* button, and the slave's own A2L uploaded and loaded.
 - XCP on CAN FD, from the A2L's `CAN_FD` block or bit 30 of its identifiers, and `CAN_ID_MASTER_INCREMENTAL`.
 - XCP: *Find* sends GET_SLAVE_ID and puts the slave found in the identifier boxes; connecting says the slave's GET_VERSION.
 - XCP: *Store* on the Pages tab saves the slave's calibration in its non-volatile memory, and *Freeze* has a segment store the page in use; a setup the slave says it lost is cleared and made again.

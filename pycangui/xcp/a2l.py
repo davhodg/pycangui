@@ -47,7 +47,15 @@ from dataclasses import dataclass, field, replace
 from itertools import pairwise, product
 from pathlib import Path
 
-from pycangui.xcp import DATATYPES, CalPage, layouts
+from pycangui.xcp import (
+    DATATYPES,
+    PGM_ABSOLUTE,
+    PGM_FUNCTIONAL,
+    CalPage,
+    PgmProcessor,
+    ProgramFormat,
+    layouts,
+)
 from pycangui.xcp.daq import (
     ANY_LISTS,
     EVENT_TIME_UNITS,
@@ -523,10 +531,19 @@ class Area:
     #: Where it came from: "SECTOR", "MEMORY_SEGMENT", "typed" or "file".
     source: str = ""
     extension: int = 0
+    #: How its data is formatted, for PROGRAM_FORMAT: the SECTOR's programming
+    #: method, and its memory segment's compression and encryption methods.
+    method: int = 0
+    compression: int = 0
+    encryption: int = 0
 
     @property
     def end(self) -> int:
         return self.address + self.size
+
+    @property
+    def format(self) -> ProgramFormat:
+        return ProgramFormat(self.compression, self.encryption, self.method)
 
 
 @dataclass(frozen=True)
@@ -640,6 +657,9 @@ class A2l:
         #: The SECTORs of an XCP IF_DATA's PGM block: what is flashed, and in
         #: which order, where the file says.
         self.sectors: list[Area] = []
+        #: What an XCP IF_DATA's PGM block says of programming, for a slave
+        #: without GET_PGM_PROCESSOR_INFO.
+        self.pgm_processor: PgmProcessor | None = None
         #: The checksum each protocol's IF_DATA names, by "XCP" or "CCP".
         self.checksums: dict[str, ChecksumInfo] = {}
         #: Calibration pages, by "XCP" or "CCP": XCP's SEGMENT and PAGE blocks
@@ -892,12 +912,22 @@ class A2l:
         that are flash, erased and programmed in address order.
         """
         if self.sectors:
-            return list(self.sectors)
+            # A sector's data is compressed or encrypted as its segment's is.
+            return [self.formatted(sector) for sector in self.sectors]
         # One marked RESERVED or EXCLUDE_FROM_FLASH says so in its memory
         # type, "FLASH (RESERVED)", which is then not one of these.
         flashed = [a for a in self.memory_segments if a.memory in FLASHED and a.size > 0]
         flashed.sort(key=lambda a: a.address)
         return [replace(a, clear_order=n, program_order=n) for n, a in enumerate(flashed)]
+
+    def formatted(self, sector: Area) -> Area:
+        """A sector with its memory segment's compression and encryption."""
+        for segment in self.memory_segments:
+            if segment.address <= sector.address < segment.end:
+                return replace(
+                    sector, compression=segment.compression, encryption=segment.encryption
+                )
+        return sector
 
     def members(self, name: str) -> set[str]:
         """Every parameter in a group or a function, with those in the groups
@@ -1009,6 +1039,8 @@ class A2l:
             self.ccp_lists = _ccp_lists(module)
         self.memory_segments += _memory_segments(module)
         self.sectors += _sectors(module)
+        if self.pgm_processor is None:
+            self.pgm_processor = _pgm_processor(module)
         for protocol, pages in (("XCP", _xcp_pages(module)), ("CCP", _ccp_pages(module))):
             if pages:
                 self.pages.setdefault(protocol, pages)
@@ -2021,6 +2053,12 @@ def _memory_segments(module: _Block) -> list[Area]:
             continue
         kind, memory = str(words[2]), str(words[3])
         area = Area(str(words[0]), address, size, memory=memory, source="MEMORY_SEGMENT")
+        for segment in _all(block, "SEGMENT"):
+            # Its XCP SEGMENT: number, pages, extension, compression, encryption.
+            methods = [_integer(w) for w in segment.fields()[3:5]]
+            if len(methods) == 2 and None not in methods:
+                area = replace(area, compression=methods[0], encryption=methods[1])
+            break
         if kind in NOT_FLASHED:
             area = replace(area, memory=f"{memory} ({kind})")
         found.append(area)
@@ -2119,8 +2157,29 @@ def _sectors(module: _Block) -> list[Area]:
         if any(n is None for n in numbers):
             continue
         address, size, clear, program = numbers
-        found.append(Area(str(words[0]), address, size, clear, program, source="SECTOR"))
+        method = (_integer(words[6]) or 0) if len(words) > 6 else 0
+        found.append(
+            Area(str(words[0]), address, size, clear, program, source="SECTOR", method=method)
+        )
     return found
+
+
+#: The PGM block's modes, as GET_PGM_PROCESSOR_INFO's bits.
+PGM_MODES = {
+    "PGM_MODE_ABSOLUTE": PGM_ABSOLUTE,
+    "PGM_MODE_FUNCTIONAL": PGM_FUNCTIONAL,
+    "PGM_MODE_ABSOLUTE_AND_FUNCTIONAL": PGM_ABSOLUTE | PGM_FUNCTIONAL,
+}
+
+
+def _pgm_processor(module: _Block) -> PgmProcessor | None:
+    """``PGM mode MAX_SECTORS MAX_CTO_PGM``, from an XCP IF_DATA."""
+    for block in _all(module, "PGM"):
+        words = block.fields()
+        if len(words) < 2:
+            continue
+        return PgmProcessor(PGM_MODES.get(str(words[0]), PGM_ABSOLUTE), _integer(words[1]) or 0)
+    return None
 
 
 def _daq_events(module: _Block) -> list[Event]:

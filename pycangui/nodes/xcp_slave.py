@@ -22,7 +22,11 @@ own resource, PGM.
 From 0x4000 up the memory behaves like flash: PROGRAM_CLEAR erases it to
 FF, and PROGRAM can only turn ones into zeros, so writing over what was not
 erased first leaves a mixture -- which a read back or a checksum then shows.
-BUILD_CHECKSUM answers with CRC-32.
+BUILD_CHECKSUM answers with CRC-32. GET_PGM_PROCESSOR_INFO and
+GET_SECTOR_INFO say the two sectors resources/demo.a2l has, names and all;
+PROGRAM_PREPARE lets a flash driver be downloaded from 0x3000 with PGM
+unlocked; and PROGRAM_FORMAT takes one user-defined encryption, every byte
+inverted, which the slave undoes as it programs.
 
 Large transfers go in blocks, as a slave that has to move maps and flash
 images quickly offers: one UPLOAD is answered in as many packets as its
@@ -65,6 +69,8 @@ import math
 import struct
 import time
 import zlib
+
+from pycangui import resources
 
 NAME = "XCP slave"
 DESCRIPTION = (
@@ -115,6 +121,10 @@ PROGRAM_START = 0xD2
 PROGRAM_CLEAR = 0xD1
 PROGRAM = 0xD0
 PROGRAM_RESET = 0xCF
+GET_PGM_PROCESSOR_INFO = 0xCE
+GET_SECTOR_INFO = 0xCD
+PROGRAM_PREPARE = 0xCC
+PROGRAM_FORMAT = 0xCB
 PROGRAM_NEXT = 0xCA
 CLEAR_DAQ_LIST = 0xE3
 SET_DAQ_PTR = 0xE2
@@ -142,6 +152,7 @@ ERR_ACCESS_LOCKED = 0x25
 ERR_PAGE_NOT_VALID = 0x26
 ERR_MODE_NOT_VALID = 0x27
 ERR_SEGMENT_NOT_VALID = 0x28
+ERR_GENERIC = 0x31
 ERR_SEQUENCE = 0x29
 ERR_ACCESS_DENIED = 0x24
 ERR_DAQ_ACTIVE = 0x11
@@ -220,6 +231,27 @@ EPK_ADDRESS = 0x0F00
 A2L_NAME_ADDRESS = 0x0F40
 A2L_NAME = b"demo"
 EPK = b"pycangui demo 1.0"
+
+#: What else GET_ID answers: a line of text, the EPK, and the A2L file
+#: itself, which is uploaded from where GET_ID points the MTA. Neither the
+#: file nor a sector's name is in the memory: both are uploaded from a window
+#: above it, at IDENT_ADDRESS, which holds whatever was asked for last.
+IDENT_TEXT = b"pycangui demo XCP slave"
+A2L_FILE = resources.path("demo.a2l")
+IDENT_ADDRESS = 0x10000
+
+#: The flash sectors, as resources/demo.a2l's PGM block has them: name,
+#: address, length, then the order each is erased in and programmed in.
+#: The header is erased first and written last.
+SECTORS = ((b"application", 0x4000, 0x3000, 1, 0), (b"header", 0x7000, 0x1000, 0, 1))
+#: GET_PGM_PROCESSOR_INFO's PGM_PROPERTIES: absolute addresses only.
+PGM_ABSOLUTE = 0x01
+#: Where a flash driver may be put, after PROGRAM_PREPARE: RAM nothing else uses.
+DRIVER_START = 0x3000
+DRIVER_END = 0x4000
+#: The one encryption PROGRAM_FORMAT takes, a user-defined one: every byte
+#: inverted, which shows that the slave, not the master, undoes it.
+INVERTED = 0x80
 
 #: A curve and a map, where resources/demo.a2l says they are. The curve
 #: keeps its number of points first, then the points, then the values; the
@@ -329,6 +361,11 @@ def start(node, *, ctx):
     node.state.asked = 0  # the resource the last seed was for
     node.state.programming = False
     node.state.mta = 0
+    #: What the window at IDENT_ADDRESS holds; where a flash driver may now
+    #: be downloaded, after PROGRAM_PREPARE; and PROGRAM_FORMAT's methods.
+    node.state.ident = b""
+    node.state.prepared = None
+    node.state.format = (0, 0, 0, 0)
     node.state.polls = 0
     #: Elements still to come in a DOWNLOAD or PROGRAM block, and which.
     node.state.block = 0
@@ -522,12 +559,17 @@ def _handle(node, data: bytes) -> bytes | list[bytes] | None:
         return bytes([POSITIVE, 0, MASTER_BLOCK_MODE, 0, MAX_BS, 0, 0, 0x10])
 
     if command == GET_ID:
-        # Asked for the A2L's name (type 1): its length, and the MTA pointed at
-        # it, for the master to UPLOAD. Anything else, nothing to say.
-        if len(data) > 1 and data[1] == 1:
+        # The identification's length, and the MTA pointed at it, for the
+        # master to UPLOAD: the A2L's name (type 1) from the memory, the rest
+        # from the window above it. Any other type, nothing to say.
+        kind = data[1] if len(data) > 1 else 0
+        if kind == 1:
             node.state.mta = A2L_NAME_ADDRESS
             return bytes([POSITIVE, 0, 0, 0]) + struct.pack("<I", len(A2L_NAME))
-        return bytes([POSITIVE, 0, 0, 0, 0, 0, 0, 0])
+        found = {0: IDENT_TEXT, 4: A2L_FILE.read_bytes() if kind == 4 else b"", 5: EPK}
+        node.state.ident = found.get(kind, b"")
+        node.state.mta = IDENT_ADDRESS
+        return bytes([POSITIVE, 0, 0, 0]) + struct.pack("<I", len(node.state.ident))
 
     if command == GET_STATUS:
         return _session(node)
@@ -553,6 +595,7 @@ def _handle(node, data: bytes) -> bytes | list[bytes] | None:
 
     if command == SET_MTA:
         node.state.mta = struct.unpack("<I", data[4:8])[0]
+        node.state.format = (0, 0, 0, 0)  # a format lasts until the MTA is set
         return bytes([POSITIVE])
 
     if command == SHORT_UPLOAD:
@@ -563,16 +606,26 @@ def _handle(node, data: bytes) -> bytes | list[bytes] | None:
     if command == UPLOAD:
         # As many packets as the count takes: slave block mode.
         count = data[1]
-        chunk = bytes(node.state.memory[node.state.mta : node.state.mta + count])
+        at = node.state.mta
+        if at >= IDENT_ADDRESS:
+            chunk = node.state.ident[at - IDENT_ADDRESS : at - IDENT_ADDRESS + count]
+            chunk = chunk.ljust(count, bytes(1))
+        else:
+            chunk = bytes(node.state.memory[at : at + count])
         node.state.mta += count
         most = MAX_CTO - 1
         return [bytes([POSITIVE]) + chunk[at : at + most] for at in range(0, count, most)]
 
     if command in (DOWNLOAD, DOWNLOAD_NEXT):
-        if not node.state.unlocked & RESOURCE_CAL:
+        if not node.state.unlocked & RESOURCE_CAL and node.state.prepared is None:
             # The reason the seed exists: writing constants into a running
             # controller is not the same as reading one.
             return bytes([ERROR, ERR_ACCESS_LOCKED])
+        if node.state.prepared is not None and node.state.unlocked & RESOURCE_PGM:
+            start, end = node.state.prepared
+            if start <= node.state.mta < end:
+                # A flash driver, after PROGRAM_PREPARE: PGM unlocked is enough.
+                return _take(node, data, DOWNLOAD, lambda at, piece: _store(node, at, piece))
         if node.state.xcp_page == REFERENCE and _in_segment(node.state.mta, MAX_CTO - 2):
             node.state.block = 0
             return bytes([ERROR, ERR_WRITE_PROTECTED])
@@ -888,6 +941,32 @@ def _programming(node, command: int, data: bytes) -> bytes:
     Unlocking PGM comes first, and PROGRAM_START before anything else, as a
     real bootloader insists.
     """
+    if command == GET_PGM_PROCESSOR_INFO:
+        return bytes([POSITIVE, PGM_ABSOLUTE, len(SECTORS)])
+
+    if command == GET_SECTOR_INFO:
+        mode, number = data[1], data[2]
+        if number >= len(SECTORS) or mode > 2:
+            return bytes([ERROR, ERR_OUT_OF_RANGE])
+        name, address, size, clear, program = SECTORS[number]
+        if mode == 2:
+            # The name's length, and the MTA pointed at it in the window.
+            node.state.ident = name
+            node.state.mta = IDENT_ADDRESS
+            return bytes([POSITIVE, len(name)])
+        # Clear and program sequence numbers, the method, then what was asked.
+        info = address if mode == 0 else size
+        return bytes([POSITIVE, clear, program, 0]) + struct.pack("<I", info)
+
+    if command == PROGRAM_PREPARE:
+        if not node.state.unlocked & RESOURCE_PGM:
+            return bytes([ERROR, ERR_ACCESS_LOCKED])
+        start, size = node.state.mta, _word(data, 2)
+        if start < DRIVER_START or start + size > DRIVER_END:
+            return bytes([ERROR, ERR_GENERIC])  # not memory code may go in
+        node.state.prepared = (start, start + size)
+        return bytes([POSITIVE])
+
     if command == PROGRAM_START:
         if not node.state.unlocked & RESOURCE_PGM:
             return bytes([ERROR, ERR_ACCESS_LOCKED])
@@ -895,10 +974,19 @@ def _programming(node, command: int, data: bytes) -> bytes:
         # reserved, COMM_MODE_PGM, MAX_CTO_PGM, MAX_BS_PGM, MIN_ST_PGM, QUEUE_SIZE_PGM
         return bytes([POSITIVE, 0x00, MASTER_BLOCK_MODE, MAX_CTO, MAX_BS, 0x00, 0x00])
 
-    if command not in (PROGRAM_CLEAR, PROGRAM, PROGRAM_NEXT, PROGRAM_RESET):
+    if command not in (PROGRAM_CLEAR, PROGRAM, PROGRAM_NEXT, PROGRAM_RESET, PROGRAM_FORMAT):
         return bytes([ERROR, ERR_CMD_UNKNOWN])
     if not node.state.programming:
         return bytes([ERROR, ERR_SEQUENCE])
+
+    if command == PROGRAM_FORMAT:
+        # Compression, encryption, programming method, access method: the
+        # only one taken that is not the default is inverted bytes.
+        wanted = tuple(data[1:5])
+        if wanted not in ((0, 0, 0, 0), (0, INVERTED, 0, 0)):
+            return bytes([ERROR, ERR_OUT_OF_RANGE])
+        node.state.format = wanted
+        return bytes([POSITIVE])
 
     if command == PROGRAM_CLEAR:
         size = struct.unpack("<I", data[4:8])[0]
@@ -917,7 +1005,11 @@ def _programming(node, command: int, data: bytes) -> bytes:
             node.state.block = 0
             return bytes([ERROR, ERR_OUT_OF_RANGE])
 
+        inverted = node.state.format[1] == INVERTED
+
         def burn(at: int, piece: bytes) -> None:
+            if inverted:
+                piece = bytes(b ^ 0xFF for b in piece)  # decrypted, as the slave alone can
             # Flash only turns ones into zeros: what was not erased stays mixed.
             for offset, byte in enumerate(piece):
                 node.state.memory[at + offset] &= byte
@@ -926,6 +1018,7 @@ def _programming(node, command: int, data: bytes) -> bytes:
 
     # PROGRAM_RESET: the session ends, and with it every unlock.
     node.state.programming = False
+    node.state.prepared = None
     node.state.connected = False
     node.state.unlocked = 0
     return bytes([POSITIVE])

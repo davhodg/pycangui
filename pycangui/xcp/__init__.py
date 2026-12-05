@@ -7,6 +7,7 @@ flashing is implemented: CONNECT / DISCONNECT, GET_STATUS, GET_COMM_MODE_INFO, G
 SYNCH, SET_MTA + UPLOAD / SHORT_UPLOAD, DOWNLOAD and DOWNLOAD_NEXT, GET_SEED / UNLOCK (key
 from a hook), BUILD_CHECKSUM, and the programming commands PROGRAM_START, PROGRAM_CLEAR,
 PROGRAM, PROGRAM_NEXT and PROGRAM_RESET -- in block mode where the slave offers it --
+with GET_PGM_PROCESSOR_INFO, GET_SECTOR_INFO, PROGRAM_PREPARE and PROGRAM_FORMAT,
 and calibration pages: GET_PAG_PROCESSOR_INFO, GET_SEGMENT_INFO, GET_PAGE_INFO,
 GET_CAL_PAGE, SET_CAL_PAGE and COPY_CAL_PAGE.
 Measurements are polled with SHORT_UPLOAD into the signal hub; DAQ lists are a later
@@ -46,6 +47,10 @@ CMD_PROGRAM_START = 0xD2
 CMD_PROGRAM_CLEAR = 0xD1
 CMD_PROGRAM = 0xD0
 CMD_PROGRAM_RESET = 0xCF
+CMD_GET_PGM_PROCESSOR_INFO = 0xCE
+CMD_GET_SECTOR_INFO = 0xCD
+CMD_PROGRAM_PREPARE = 0xCC
+CMD_PROGRAM_FORMAT = 0xCB
 CMD_PROGRAM_NEXT = 0xCA
 
 #: CONNECT's COMM_MODE_BASIC: the slave sends an UPLOAD's answer in several
@@ -266,3 +271,98 @@ class Session:
     state: int = 0
     #: The id the DAQ lists stored in the slave were saved with.
     config_id: int = 0
+
+
+#: GET_PGM_PROCESSOR_INFO's PGM_PROPERTIES: the clear and programming modes,
+#: then whether compressed data, encrypted data and programming out of order
+#: are each supported and required.
+PGM_ABSOLUTE = 0x01
+PGM_FUNCTIONAL = 0x02
+PGM_COMPRESSION = 0x04
+PGM_COMPRESSION_REQUIRED = 0x08
+PGM_ENCRYPTION = 0x10
+PGM_ENCRYPTION_REQUIRED = 0x20
+PGM_NON_SEQUENTIAL = 0x40
+PGM_NON_SEQUENTIAL_REQUIRED = 0x80
+
+#: GET_ID's request types.
+ID_TEXT = 0
+ID_A2L_NAME = 1
+ID_A2L_PATH = 2
+ID_A2L_URL = 3
+ID_A2L_FILE = 4
+ID_EPK = 5
+ID_ECU = 6
+ID_POD_SYSTEM = 7
+#: Each type by name, as the pane offers them. The A2L file itself is not
+#: text, and is asked for on its own.
+ID_NAMES = {
+    ID_TEXT: "Text",
+    ID_A2L_NAME: "A2L name",
+    ID_A2L_PATH: "A2L path",
+    ID_A2L_URL: "A2L URL",
+    ID_EPK: "EPK",
+    ID_ECU: "ECU",
+    ID_POD_SYSTEM: "POD system id",
+}
+
+
+@dataclass(frozen=True)
+class PgmProcessor:
+    """What GET_PGM_PROCESSOR_INFO says of programming, or the A2L's PGM block."""
+
+    #: PGM_* bits.
+    properties: int = PGM_ABSOLUTE
+    #: How many sectors the slave has, each asked with GET_SECTOR_INFO.
+    max_sectors: int = 0
+
+    @property
+    def absolute(self) -> bool:
+        """Addresses are physical: the only mode pycangui programs in. A slave
+        that names neither mode is taken to mean this one."""
+        return bool(self.properties & PGM_ABSOLUTE) or not self.properties & PGM_FUNCTIONAL
+
+    def required(self) -> list[str]:
+        """What the slave insists the data be: compressed, encrypted, out of order."""
+        return [
+            name
+            for bit, name in (
+                (PGM_COMPRESSION_REQUIRED, "compressed"),
+                (PGM_ENCRYPTION_REQUIRED, "encrypted"),
+                (PGM_NON_SEQUENTIAL_REQUIRED, "programmed out of order"),
+            )
+            if self.properties & bit
+        ]
+
+
+@dataclass(frozen=True)
+class Sector:
+    """One flash sector, as GET_SECTOR_INFO says it."""
+
+    number: int
+    name: str
+    address: int
+    size: int
+    #: The order sectors are erased in, and then programmed in.
+    clear_order: int = 0
+    program_order: int = 0
+    #: Its programming method, for PROGRAM_FORMAT: 0 is sequential.
+    method: int = 0
+
+
+@dataclass(frozen=True)
+class ProgramFormat:
+    """PROGRAM_FORMAT's methods, passed to the slave as the A2L gives them: the
+    master does not compress or encrypt, the file is already so."""
+
+    compression: int = 0
+    encryption: int = 0
+    #: 0 is sequential programming.
+    method: int = 0
+    #: 0 is absolute access, the MTA a physical address.
+    access: int = 0
+
+    @property
+    def plain(self) -> bool:
+        """Unmodified, in order, absolute: what a slave takes without being told."""
+        return not (self.compression or self.encryption or self.method or self.access)
