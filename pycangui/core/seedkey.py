@@ -65,6 +65,7 @@ printing the key as hex, or a reason on stderr and a non-zero exit.
 from __future__ import annotations
 
 import ctypes
+import platform
 import re
 import struct
 import subprocess
@@ -163,8 +164,9 @@ def arch_of_platform(platform: str) -> str:
 def host_arch() -> str:
     """The processor this interpreter was built for, which is what decides
     the DLLs it can load: an x64 Python emulated on an ARM machine loads x64
-    DLLs and not ARM64 ones."""
-    return arch_of_platform(sysconfig.get_platform())
+    DLLs and not ARM64 ones. A universal macOS Python names no processor in
+    its platform, and runs as the one ``platform.machine()`` reports."""
+    return arch_of_platform(sysconfig.get_platform()) or arch_of_platform(platform.machine())
 
 
 def _open(path: Path | str):

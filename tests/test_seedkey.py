@@ -752,3 +752,13 @@ def test_a_dll_of_the_other_bitness_is_still_checked(app, ctx):
     dialog._test()
     said = dialog.privileges.text()
     assert "none of" in said and "loaded" not in said, said
+
+
+def test_a_universal_macos_python_runs_as_the_machine_says(monkeypatch):
+    """python.org's macOS Python is one program for both kinds of Mac: its
+    platform names no processor."""
+    monkeypatch.setattr(seedkey.sysconfig, "get_platform", lambda: "macosx-10.13-universal2")
+    monkeypatch.setattr(seedkey.platform, "machine", lambda: "arm64")
+    assert seedkey.host_arch() == seedkey.ARM64
+    monkeypatch.setattr(seedkey.platform, "machine", lambda: "x86_64")  # under Rosetta
+    assert seedkey.host_arch() == seedkey.X64

@@ -16,12 +16,11 @@ macOS, where one file may hold several processors (a universal binary).
 from __future__ import annotations
 
 import ctypes
-import platform
 import struct
 import sys
 from pathlib import Path
 
-from pycangui.core.seedkey import ARM64, X64, X86, arch_of_platform, host_arch
+from pycangui.core.seedkey import ARM64, X64, X86, host_arch
 
 #: 32-bit ARM, which pycangui does not run on but a file can be built for.
 ARM = "ARM"
@@ -84,7 +83,7 @@ def host() -> str:
     """The processor this Python runs as: what its extension modules and DLLs
     must be built for. A universal macOS Python runs as the machine's own, or
     as x86-64 under Rosetta, which ``platform.machine()`` reports."""
-    return host_arch() or arch_of_platform(platform.machine())
+    return host_arch()
 
 
 def _windows_native() -> str:
