@@ -101,6 +101,7 @@ def test_the_python_classifiers_start_at_the_floor():
 #: Each of python-can's interfaces, and the name the pages list it by.
 ADAPTER_NAMES = {
     "canalystii": "CANalyst-II",
+    "candle": "candleLight",  # python-can-candle, installed up to Python 3.14
     "cansub": "CANsub",
     "cantact": "CANtact",
     "etas": "ETAS",
