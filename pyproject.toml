@@ -85,6 +85,30 @@ dependencies = [
     # Apache-2.0, 76 KB, nothing of its own. The bus is how pycangui shares
     # frames with other python-can programs on the same machine.
     "msgpack>=1.0; sys_platform == 'win32'",
+    # Adapters python-can drives through a package of its own, named here
+    # rather than as python-can's extras so that the launchers' check
+    # (build/check_deps.py) sees each one. All MIT or BSD and a few kilobytes,
+    # apart from candle. canalystii (CANalyst-II) needs no maker's driver: it
+    # reaches the adapter through pyusb, on every system.
+    "canalystii>=0.1",
+    "pyusb>=1.2",
+    # candleLight and other gs_usb devices, through gs-usb or the candle
+    # backend, which lists its adapters by itself (LGPL-2.1, with a compiled
+    # part published up to Python 3.14; on 3.15 gs_usb serves). Not on Linux,
+    # whose kernel drives them as SocketCAN.
+    "gs-usb>=0.3.1; sys_platform != 'linux'",
+    "python-can-candle>=1.2.4; python_version < '3.15' and sys_platform != 'linux'",
+    # pyusb needs a libusb, which Windows and macOS do not have, so
+    # libusb-package brings one (Apache-2.0, 86 KB) -- except on Windows ARM,
+    # which it has no download for. Linux has its own. core/usb_adapters.py
+    # loads it.
+    "libusb-package>=1.0.26; sys_platform == 'darwin' or (sys_platform == 'win32' and platform_machine != 'ARM64')",
+    # Intrepid neoVI and ValueCAN, which still need Intrepid's driver library.
+    # filelock is what python-can's neovi extra adds. No Windows ARM download.
+    "python-ics>=18; sys_platform != 'win32' or platform_machine != 'ARM64'",
+    "filelock>=3; sys_platform != 'win32' or platform_machine != 'ARM64'",
+    # NI-XNET (pure Python), on Windows, where NI's driver is.
+    "nixnet>=0.3.2; sys_platform == 'win32'",
 ]
 
 [project.urls]

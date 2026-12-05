@@ -20,7 +20,12 @@ from pathlib import Path
 
 import sys
 
-from PyInstaller.utils.hooks import collect_data_files, collect_submodules, copy_metadata
+from PyInstaller.utils.hooks import (
+    collect_data_files,
+    collect_dynamic_libs,
+    collect_submodules,
+    copy_metadata,
+)
 from PyInstaller.utils.win32.versioninfo import (
     FixedFileInfo,
     StringFileInfo,
@@ -67,6 +72,10 @@ HIDDEN = [
     "pythoncom",
     "win32com",
     "win32api",
+    # pyusb picks its backend by name at run time, and pycangui hands it
+    # libusb-package's libusb from inside a function (core/usb_adapters.py).
+    "usb.backend.libusb1",
+    "libusb_package",
 ]
 
 # Qt modules that are GPL or commercial only. Shipping one would change the
@@ -182,7 +191,9 @@ def _is_gpl_qt(entry) -> bool:
 analysis = Analysis(
     [str(PROJECT / "pycangui" / "__main__.py")],
     pathex=[str(PROJECT)],
-    binaries=[],
+    # libusb, which libusb-package keeps beside its code and finds there: the
+    # candleLight and CANalyst-II adapters reach the device through it.
+    binaries=collect_dynamic_libs("libusb_package"),
     datas=DATA,
     hiddenimports=HIDDEN,
     hookspath=[],

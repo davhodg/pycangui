@@ -57,6 +57,7 @@ PAGES = (
     "ascii-log.md",
     "custom-panes.md",
     "console.md",
+    "adapters.md",
     "channels.md",
     "udp-multicast.md",
     "virtual.md",

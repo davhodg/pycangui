@@ -127,6 +127,11 @@ ADAPTER_NAMES = {
     "virtual": "virtual bus",
 }
 
+#: Listed in the manual's table of adapters, but not on the pages: CANtact's
+#: package is published for Python 3.12 and older only, so pycangui cannot
+#: include it, and a front page should name only what comes installed.
+ONLY_IN_THE_MANUAL = {"cantact"}
+
 
 @PAGES
 def test_every_adapter_python_can_supports_is_listed(page):
@@ -136,8 +141,21 @@ def test_every_adapter_python_can_supports_is_listed(page):
 
     unnamed = sorted(set(can.interfaces.BACKENDS) - set(ADAPTER_NAMES))
     assert not unnamed, f"python-can has interfaces the pages do not list: {unnamed}"
-    missing = [name for name in ADAPTER_NAMES.values() if name not in page]
+    missing = [
+        name
+        for interface, name in ADAPTER_NAMES.items()
+        if interface not in ONLY_IN_THE_MANUAL and name not in page
+    ]
     assert not missing, f"not on the page: {missing}"
+
+
+def test_the_manual_says_which_interface_each_adapter_is_on_each_system():
+    """Every python-can interface, by the name picked in the toolbar."""
+    import can
+
+    table = (ROOT / "pycangui" / "help" / "adapters.md").read_text(encoding="utf-8")
+    missing = sorted(name for name in can.interfaces.BACKENDS if f"`{name}`" not in table)
+    assert not missing, f"not in the manual's table of adapters: {missing}"
 
 
 # --- the two pages say the same things ------------------------------------------------------

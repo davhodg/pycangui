@@ -75,17 +75,30 @@ def name_of(requirement: str) -> str:
 def wanted(requirement: str, platform: str = sys.platform) -> bool:
     """Whether this requirement applies here.
 
-    Only ``sys_platform`` markers are understood, because that is the only
-    kind pyproject.toml uses. Anything else is treated as not applying: the
-    cost of missing one is a library the launcher does not offer to install,
-    while the cost of guessing the other way is a reinstall on every single
-    start.
+    Markers are evaluated by ``packaging``, which python-can depends on, so it
+    is here whenever there is anything to check. Without it only a lone
+    ``sys_platform`` marker is understood (``platform_only``). A marker that
+    cannot be read is treated as not applying: the cost of missing one is a
+    library the launcher does not offer to install, while the cost of guessing
+    the other way is a reinstall on every single start.
     """
     _, _, marker = requirement.partition(";")
     marker = marker.strip()
     if not marker:
         return True
-    if marker.startswith("sys_platform"):
+    try:
+        from packaging.markers import Marker
+    except ImportError:
+        return platform_only(marker, platform)
+    try:
+        return Marker(marker).evaluate({"sys_platform": platform})
+    except Exception:  # InvalidMarker, or a name packaging does not know
+        return False
+
+
+def platform_only(marker: str, platform: str = sys.platform) -> bool:
+    """A lone ``sys_platform == / != value`` marker; anything else does not apply."""
+    if marker.startswith("sys_platform") and " or " not in marker and " and " not in marker:
         for operator in ("==", "!="):
             if operator in marker:
                 value = marker.split(operator, 1)[1].strip().strip("'\"")

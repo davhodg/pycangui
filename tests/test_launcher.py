@@ -42,7 +42,25 @@ def test_a_windows_only_requirement_is_not_wanted_on_linux():
 
 def test_a_marker_that_is_not_understood_is_left_alone():
     """Guessing that it applies would mean reinstalling on every single start."""
-    assert not check_deps.wanted("something>=1; python_version < '3.13'")
+    assert not check_deps.wanted("something>=1; no_such_thing == 'x'")
+    assert not check_deps.platform_only("python_version < '3.13'")
+
+
+def test_a_marker_on_more_than_the_system_is_evaluated():
+    """libusb-package: everywhere but Windows ARM, which it has no download for."""
+    requirement = "libusb-package; sys_platform != 'win32' or platform_machine != 'ARM64'"
+    assert check_deps.wanted(requirement, platform="linux")
+    here = sys.version_info[:2]
+    assert check_deps.wanted(f"x; python_version >= '{here[0]}.{here[1]}'")
+    assert not check_deps.wanted(f"x; python_version < '{here[0]}.{here[1]}'")
+
+
+def test_without_packaging_a_lone_system_marker_still_counts():
+    assert check_deps.platform_only("sys_platform == 'win32'", platform="win32")
+    assert not check_deps.platform_only("sys_platform == 'win32'", platform="linux")
+    assert not check_deps.platform_only(
+        "sys_platform != 'win32' or platform_machine != 'ARM64'", platform="linux"
+    ), "a compound marker is not guessed at"
 
 
 def test_this_environment_has_what_the_project_asks_for():

@@ -22,7 +22,7 @@ A graphical CAN bus tool: live trace and plots, transmit, CANopen, UDS, J1939, X
 ## What it does
 
 - **Adapters**: every interface python-can supports:
-  - USB, PCI and network adapters: 8devices USB2CAN, CANalyst-II, candleLight and other gs_usb devices, CANtact, CSS Electronics CANsub, ETAS, Intrepid neoVI, isCAN, IXXAT, Kvaser, Neousys, NI-CAN and NI-XNET, PEAK PCAN, SYS TEC and Vector.
+  - USB, PCI and network adapters: 8devices USB2CAN, CANalyst-II, candleLight and other gs_usb devices, CSS Electronics CANsub, ETAS, Intrepid neoVI, isCAN, IXXAT, Kvaser, Neousys, NI-CAN and NI-XNET, PEAK PCAN, SYS TEC and Vector.
   - Serial: SLCAN (CANable, Lawicel), Robotell, Seeed Studio and other serial adapters.
   - Linux: SocketCAN, socketcan_vcan from the CANsub plugin, and socketcand to reach a Linux machine's SocketCAN over the network.
   - UDP multicast, to share frames with other python-can programs on the same computer or the local network.
@@ -127,7 +127,7 @@ Each is tested by CI for each release. Linux and macOS have not yet been tried o
 
 On Python 3.15 the MDF reader needs a C compiler to install, as some libraries it uses are not yet published ready-made for 3.15.
 
-Any adapter [python-can](https://github.com/hardbyte/python-can) supports, listed under *What it does* above. The adapter maker's driver is not bundled: install it and python-can finds it at run time.
+Any adapter [python-can](https://github.com/hardbyte/python-can) supports, listed under *What it does* above. Which interface to pick for each adapter on each system, and the maker's driver to install where one is needed, are in [the table of adapters](pycangui/help/adapters.md).
 
 ## Built with
 
@@ -151,13 +151,20 @@ pycangui is Apache-2.0 and is a pure-Python application on top of these packages
 | [msgpack](https://msgpack.org) | Packing frames for UDP multicast, on Windows | Apache-2.0 |
 | [python-can-cansub](https://github.com/CSS-Electronics/python-can-cansub) | The CSS Electronics CANsub, as a python-can interface | MIT |
 | [zeroconf](https://github.com/python-zeroconf/python-zeroconf) | Finding a CANsub on the network (mDNS), for python-can-cansub | LGPL-2.1-or-later |
+| [gs_usb](https://github.com/jxltom/gs_usb) | candleLight and other gs_usb adapters through python-can, on Windows and macOS | MIT |
+| [python-can-candle](https://github.com/chinaheyu/python-can-candle) and [candle_api](https://github.com/BIRLab/candle_api) | candleLight adapters as a python-can interface that lists them, on Windows and macOS up to Python 3.14 | LGPL-2.1 |
+| [canalystii](https://github.com/projectgus/python-canalystii) | CANalyst-II adapters, through python-can | BSD |
+| [pyusb](https://pyusb.github.io/pyusb) | USB access for gs_usb and canalystii | BSD-3-Clause |
+| [libusb-package](https://github.com/pyocd/libusb-package) | A copy of [libusb](https://libusb.info) (LGPL-2.1-or-later) for pyusb, on Windows and macOS, which lack one | Apache-2.0 |
+| [python-ics](https://github.com/intrepidcs/python_ics) and [filelock](https://github.com/tox-dev/filelock) | Intrepid neoVI and ValueCAN adapters, through python-can | MIT |
+| [nixnet](https://github.com/ni/nixnet-python) | NI-XNET adapters through python-can, on Windows | MIT |
 | [asammdf](https://github.com/danielhrisca/asammdf) | Reading MDF / MF4 measurement files | LGPL-3.0 |
 
 The icons beside the words on buttons and menu items are Microsoft's [Fluent UI System Icons](https://github.com/microsoft/fluentui-system-icons), MIT, shipped with pycangui as files rather than a package.
 
 asammdf, the MDF and MF4 reader, is currently the only **optional** entry: the Windows installer includes it, and a `pip` installation fetches it the first time a measurement file is opened. `pip install pycangui[all]` includes it up front. On Python 3.15, three of the libraries the reader uses (numexpr, lz4 and zstd) are not yet published ready to install, so pip builds them, which needs a C compiler.
 
-Only LGPL Qt modules are used (QtCore, QtGui, QtWidgets). pycangui depends on **PySide6-Essentials**, the package that holds them. Adapter drivers (PCAN, Kvaser, Vector, ...) are not included: install the vendor's driver and python-can loads it at run time.
+Only LGPL Qt modules are used (QtCore, QtGui, QtWidgets). pycangui depends on **PySide6-Essentials**, the package that holds them. Adapter drivers (PCAN, Kvaser, Vector, ...) are not included: install the vendor's driver and python-can loads it at run time. [The table of adapters](pycangui/help/adapters.md) says which ones need one.
 
 ## Code signing policy
 

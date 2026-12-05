@@ -32,6 +32,8 @@ since the last version, and comes out in the next one.
 - XCP on CAN FD, from the A2L's `CAN_FD` block or bit 30 of its identifiers, and `CAN_ID_MASTER_INCREMENTAL`.
 - XCP: *Find* sends GET_SLAVE_ID and puts the slave found in the identifier boxes; connecting says the slave's GET_VERSION.
 - XCP: *Store* on the Pages tab saves the slave's calibration in its non-volatile memory, and *Freeze* has a segment store the page in use; a setup the slave says it lost is cleared and made again.
+- The packages for candleLight (gs_usb and candle), CANalyst-II, neoVI and NI-XNET adapters come with pycangui, with a libusb for the USB ones; candleLight adapters are listed by serial number.
+- *Adapters and systems* in the manual: which interface each adapter is on Windows, Linux and macOS, and what to install.
 
 ### Changed
 
@@ -42,6 +44,7 @@ since the last version, and comes out in the next one.
 
 ### Fixed
 
+- A gs_usb adapter could not be connected again in the same session on Windows: it is let go of when closed.
 - The demo XCP slave's ERR_ACCESS_DENIED has the standard's code, 0x24.
 - Seed and key DLLs are matched to pycangui by processor, not bits: on Windows on ARM an x64 DLL goes to an x64 Python, as an x86 one does to an x86 Python.
 - A plugin whose `lib` has compiled code for another system, processor or Python version is refused, saying what it is built for.

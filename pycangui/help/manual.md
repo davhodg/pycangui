@@ -25,6 +25,7 @@
 
 ## CAN bus
 
+- [Adapters and systems](adapters.md) --- which interface each adapter is on each system, and what to install
 - [CAN adapters and channels](channels.md) --- picking an adapter, bitrates and CAN FD, recording and replay
 - [UDP multicast](udp-multicast.md) --- sharing frames with other programs, and how far they go
 - [Virtual buses, simulated nodes and gateways](virtual.md) --- trying everything with no adapter plugged in, or testing a connected node

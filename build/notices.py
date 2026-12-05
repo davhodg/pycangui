@@ -43,7 +43,10 @@ unmodified and under its own licence. The LGPL licensed components are
 dynamically linked and remain separately replaceable; their sources are
 available from their projects. The same is true of the MPL-2.0 licensed
 components (certifi's root certificates): their sources are available from
-their projects too. Only LGPL Qt modules are included -- the
+their projects too. libusb-package, Apache-2.0 itself, carries a copy of
+libusb (LGPL-2.1-or-later, https://libusb.info), the library pyusb reaches
+USB adapters through; it is a DLL of its own, replaceable the same way.
+Only LGPL Qt modules are included -- the
 GPL-only Qt modules (Qt Charts, Qt Data Visualization, Qt Graphs, Qt Virtual
 Keyboard) are deliberately excluded.
 

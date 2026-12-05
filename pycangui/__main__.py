@@ -78,6 +78,27 @@ def selftest() -> int:
     except Exception as exc:
         failures.append(f"python_can_cansub: {exc}")
 
+    # The USB adapters (candleLight, CANalyst-II) reach the device through the
+    # libusb that libusb-package carries as a DLL beside its code, which is
+    # exactly what a build drops without a word. And candle, like CANsub, is a
+    # plugin python-can finds through its metadata. A frozen build is Windows
+    # x86-64 on Python 3.14, where both must be there; elsewhere, wherever they
+    # are installed.
+    try:
+        from pycangui.core import usb_adapters
+
+        frozen = getattr(sys, "frozen", False)
+        if frozen or importlib.util.find_spec("libusb_package") is not None:
+            if not usb_adapters.load_libusb():
+                failures.append("libusb: pyusb cannot load the copy libusb-package brings")
+        if frozen or importlib.util.find_spec("candle") is not None:
+            import can.interfaces
+
+            if "candle" not in can.interfaces.BACKENDS:
+                failures.append("candle: not one of python-can's interfaces")
+    except Exception as exc:
+        failures.append(f"usb adapters: {exc}")
+
     # asammdf is optional for a pip installation and bundled in a frozen one,
     # so its absence is a failure only here. A build that lost it would turn
     # File > Import signals into a dialog saying the library cannot be

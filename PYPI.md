@@ -52,7 +52,7 @@ pip install "pycangui[all]"
 ## What it does
 
 - **Adapters**: every interface python-can supports:
-  - USB, PCI and network adapters: 8devices USB2CAN, CANalyst-II, candleLight and other gs_usb devices, CANtact, CSS Electronics CANsub, ETAS, Intrepid neoVI, isCAN, IXXAT, Kvaser, Neousys, NI-CAN and NI-XNET, PEAK PCAN, SYS TEC and Vector.
+  - USB, PCI and network adapters: 8devices USB2CAN, CANalyst-II, candleLight and other gs_usb devices, CSS Electronics CANsub, ETAS, Intrepid neoVI, isCAN, IXXAT, Kvaser, Neousys, NI-CAN and NI-XNET, PEAK PCAN, SYS TEC and Vector.
   - Serial: SLCAN (CANable, Lawicel), Robotell, Seeed Studio and other serial adapters.
   - Linux: SocketCAN, socketcan_vcan from the CANsub plugin, and socketcand to reach a Linux machine's SocketCAN over the network.
   - UDP multicast, to share frames with other python-can programs on the same computer or the local network.
@@ -79,7 +79,7 @@ The [manual](https://github.com/davhodg/pycangui/blob/master/pycangui/help/manua
 
 ## Adapters
 
-Any adapter [python-can](https://github.com/hardbyte/python-can) supports, as listed above. Install the adapter maker's driver and python-can finds it at run time.
+Any adapter [python-can](https://github.com/hardbyte/python-can) supports, as listed above. Which interface to pick for each adapter on each system, and the maker's driver to install where one is needed, are in [the table of adapters](https://github.com/davhodg/pycangui/blob/master/pycangui/help/adapters.md).
 
 ## More
 

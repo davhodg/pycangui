@@ -27,7 +27,7 @@ from dataclasses import dataclass
 import can
 from PySide6.QtCore import QObject, QTimer, Signal, Slot
 
-from pycangui.core import bus_health, udp_reach
+from pycangui.core import bus_health, udp_reach, usb_adapters
 from pycangui.core.detect import (
     coerce_channel,
     needs_channel,
@@ -353,6 +353,7 @@ class BusManager(QObject):
                     )
         # Ours win: bitrate and FD are the user's choice, not the adapter's.
         kwargs.update({k: v for k, v in (extra or {}).items() if k not in kwargs})
+        usb_adapters.prepare(interface)
         try:
             self.bus = can.Bus(**kwargs)
         except Exception as exc:  # python-can raises a zoo of exception types

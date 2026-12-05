@@ -34,6 +34,8 @@ from dataclasses import dataclass, field
 import can
 import can.interfaces
 
+from pycangui.core import usb_adapters
+
 DETECT_TIMEOUT_S = 5.0
 
 
@@ -318,6 +320,7 @@ def detect_channels(interface: str, timeout: float = DETECT_TIMEOUT_S) -> list[C
     bitrate is applied. Backends that cannot enumerate return nothing rather
     than failing, and so does this.
     """
+    usb_adapters.prepare(interface)
     try:
         configs = can.detect_available_configs(interface, timeout=timeout)
     except Exception:  # a missing vendor DLL raises from inside the backend
