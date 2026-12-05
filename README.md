@@ -122,7 +122,7 @@ Without it pycangui stops as it starts, with a message about the *xcb* platform 
 | Linux, ARM64 (glibc 2.39 or later: Ubuntu 24.04, Debian 13, Raspberry Pi OS trixie) | Python 3.14 |
 | macOS, Apple silicon or Intel | Python 3.14 |
 
-Each is tested by CI for each release. Linux on ARM64 and macOS have not yet been tried on real CAN hardware.
+Each is tested by CI for each release. Linux and macOS have not yet been tried on real CAN hardware.
 
 On Python 3.15 the MDF reader needs a C compiler to install, as some libraries it uses are not yet published ready-made for 3.15.
 
