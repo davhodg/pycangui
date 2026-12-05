@@ -120,6 +120,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Every version the README lists for Windows, beside the 3.14 tested on every push.
+          - { os: windows-latest, python: "3.12" }
+          - { os: windows-latest, python: "3.13" }
           - { os: windows-latest, python: "3.15" }
           - { os: ubuntu-24.04-arm, python: "3.14" }
           # Without the MDF reader: asammdf has no Windows ARM download, and

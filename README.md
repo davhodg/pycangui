@@ -115,11 +115,16 @@ Without it pycangui stops as it starts, with a message about the *xcb* platform 
 
 ## Supported systems
 
-**Windows and Linux**, on **Python 3.12 or newer**. Both are tested on every push: Windows on Python 3.14 (and on Windows Server 2022, the closest GitHub has to Windows 10), and Linux on every version from 3.12 to 3.15. Each release is also tested on Windows with Python 3.15.
+| System | Tested with |
+|---|---|
+| Windows 10 or 11, x86-64 | Python 3.12 to 3.15 |
+| Linux, x86-64 | Python 3.12 to 3.15 |
+| Linux, ARM64 (glibc 2.39 or later: Ubuntu 24.04, Debian 13, Raspberry Pi OS trixie) | Python 3.14 |
+| macOS, Apple silicon or Intel | Python 3.14 |
 
-**ARM**: each release is also tested on Linux on ARM (64-bit, as on a Raspberry Pi with a USB adapter) and on Windows on ARM, both with Python 3.14. Neither has been tried on real CAN hardware yet, and on Windows on ARM many adapter makers' drivers are for x64 only.
+Each is tested by CI for each release. Linux on ARM64 and macOS have not yet been tried on real CAN hardware.
 
-**macOS** passes the same tests on Apple silicon and Intel Macs, run for each release, but has not yet been tested on real CAN hardware.
+On Python 3.15 the MDF reader needs a C compiler to install, as some libraries it uses are not yet published ready-made for 3.15.
 
 Any adapter [python-can](https://github.com/hardbyte/python-can) supports, listed under *What it does* above. The adapter maker's driver is not bundled: install it and python-can finds it at run time.
 
@@ -149,7 +154,7 @@ pycangui is Apache-2.0 and is a pure-Python application on top of these packages
 
 The icons beside the words on buttons and menu items are Microsoft's [Fluent UI System Icons](https://github.com/microsoft/fluentui-system-icons), MIT, shipped with pycangui as files rather than a package.
 
-asammdf, the MDF and MF4 reader, is currently the only **optional** entry: the Windows installer includes it, and a `pip` installation fetches it the first time a measurement file is opened. `pip install pycangui[all]` includes it up front. On Python 3.15, three of the libraries the reader itself uses (numexpr, lz4 and zstd) are not yet published ready to install, so pip builds them, which needs a C compiler; on Windows on ARM the reader itself is built too. Everything else installs as usual.
+asammdf, the MDF and MF4 reader, is currently the only **optional** entry: the Windows installer includes it, and a `pip` installation fetches it the first time a measurement file is opened. `pip install pycangui[all]` includes it up front. On Python 3.15, three of the libraries the reader uses (numexpr, lz4 and zstd) are not yet published ready to install, so pip builds them, which needs a C compiler.
 
 Only LGPL Qt modules are used (QtCore, QtGui, QtWidgets). pycangui depends on **PySide6-Essentials**, the package that holds them. Adapter drivers (PCAN, Kvaser, Vector, ...) are not included: install the vendor's driver and python-can loads it at run time.
 

@@ -35,7 +35,7 @@ To update it:
 pip install --upgrade pycangui
 ```
 
-Python 3.12 or newer, on Windows, Linux or macOS.
+Python 3.12 or newer, on Windows 10/11 and Linux on x86-64, Linux on ARM64, and macOS: what each is tested with is in the [README](https://github.com/davhodg/pycangui#supported-systems).
 
 On Linux, Qt needs a system library to draw the window, and Debian, Ubuntu, Linux Mint and the like often leave it out:
 
@@ -43,7 +43,7 @@ On Linux, Qt needs a system library to draw the window, and Debian, Ubuntu, Linu
 sudo apt install libxcb-cursor0
 ```
 
-To include everything optional up front -- currently that is only the reader for MDF and MF4 measurement files -- install `all`. Without it, pycangui offers to install the reader the first time a measurement file is opened. On Python 3.15, three of the libraries the reader itself uses (numexpr, lz4 and zstd) are not yet published ready to install, so pip builds them, which needs a C compiler; on Windows on ARM the reader itself is built too. Everything else installs as usual.
+To include everything optional up front -- currently that is only the reader for MDF and MF4 measurement files -- install `all`. Without it, pycangui offers to install the reader the first time a measurement file is opened. On Python 3.15, three of the libraries the reader uses (numexpr, lz4 and zstd) are not yet published ready to install, so pip builds them, which needs a C compiler.
 
 ```
 pip install "pycangui[all]"
