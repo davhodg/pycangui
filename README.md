@@ -75,7 +75,7 @@ There are three options:
 
    On Linux, Qt needs one system library first: see *On Linux* below.
 
-2. **The Windows installer** -- `pycangui-<version>-setup.exe` from the releases page. Nothing else is needed: **not even Python.** It installs a self-contained application, offers a desktop shortcut, and uninstalls cleanly. This is the one for somebody who wants a CAN tool rather than a Python package.
+2. **The Windows installer** -- `pycangui-<version>-setup.exe` from the [latest release](https://github.com/davhodg/pycangui/releases/latest). Nothing else is needed: **not even Python.** It installs a self-contained application, offers a desktop shortcut, and uninstalls cleanly. This is the one for somebody who wants a CAN tool rather than a Python package.
 
    It asks first who it is for: **everybody who uses the computer**, which needs administrator rights, or **only you**, which does not.
 
@@ -118,7 +118,7 @@ Without it pycangui stops as it starts, with a message about the *xcb* platform 
 | System | Tested with |
 |---|---|
 | Windows 10 or 11, x86-64 | Python 3.12 to 3.15 |
-| Windows 10 or 11, x86-64, with the installer | its own Python 3.14: nothing else to install |
+| Windows 10 or 11, x86-64, with the [installer](https://github.com/davhodg/pycangui/releases/latest) | its own Python 3.14: nothing else to install |
 | Linux, x86-64 | Python 3.12 to 3.15 |
 | Linux, ARM64 (glibc 2.39 or later: Ubuntu 24.04, Debian 13, Raspberry Pi OS trixie) | Python 3.14 |
 | macOS, Apple silicon or Intel | Python 3.14 |
