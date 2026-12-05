@@ -51,8 +51,11 @@ dependencies = [
     # Essentials, not the full PySide6: the "addons" wheel is the rest of Qt
     # (3D, Charts, Multimedia, WebEngine), which pycangui never imports, and
     # the GPL-only modules live there too. 6.8 for choosing light or dark
-    # (QStyleHints.setColorScheme).
+    # (QStyleHints.setColorScheme). On 3.15, 6.12.1: with 6.12.0 loaded,
+    # concurrent.futures.ThreadPoolExecutor read as an attribute is the lazy
+    # import's placeholder, and python-can found no adapters (PYSIDE-3471).
     "PySide6-Essentials>=6.8",
+    "PySide6-Essentials>=6.12.1; python_version >= '3.15'",
     "pyqtgraph>=0.13",
     # Two optional extras of python-can, so without them these adapters
     # silently fail. [serial] pulls in pyserial, which the slcan and serial
@@ -106,7 +109,13 @@ Changelog = "https://github.com/davhodg/pycangui/blob/master/pycangui/help/chang
 # isal (asammdf's) is the first release with downloads for every Python we
 # support, 3.15 included; before it, one or another had to be built, which
 # needs tools most machines lack. asammdf 8.8.33 is the first to allow it.
-all = ["asammdf>=8.8.33", "isal>=1.9.1"]
+# Only on x86-64, as asammdf itself asks for it: isal has no Windows ARM build.
+# On 3.15, numexpr, lz4 and zstd (asammdf's too) still have no downloads, and
+# are built where a C compiler is installed.
+all = [
+    "asammdf>=8.8.33",
+    "isal>=1.9.1; platform_machine == 'x86_64' or platform_machine == 'AMD64'",
+]
 # Pinned ruff: a new one must not break the build. all is pulled in so that
 # CI actually exercises the reader -- a reader nobody tests is a reader that
 # breaks -- and so that the build environment has what the bundle needs.

@@ -449,8 +449,8 @@ def test_an_adapter_is_detected_with_qt_loaded_first(tmp_path):
     found by python-can on its own, and neither in the list. With PySide6
     loaded, concurrent.futures.ThreadPoolExecutor -- imported lazily in 3.15
     -- read as a placeholder that cannot be called, and python-can's
-    detection runs in one. Run in a Python of its own, so that Qt really
-    comes first."""
+    detection runs in one. PySide6 6.12.1 fixes it, and pycangui requires it
+    there. Run in a Python of its own, so that Qt really comes first."""
     import subprocess
     import sys
     from pathlib import Path

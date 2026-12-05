@@ -43,7 +43,7 @@ On Linux, Qt needs a system library to draw the window, and Debian, Ubuntu, Linu
 sudo apt install libxcb-cursor0
 ```
 
-To include everything optional up front -- currently that is only the reader for MDF and MF4 measurement files -- install `all`. Without it, pycangui offers to install the reader the first time a measurement file is opened.
+To include everything optional up front -- currently that is only the reader for MDF and MF4 measurement files -- install `all`. Without it, pycangui offers to install the reader the first time a measurement file is opened. On Python 3.15, three of the libraries the reader itself uses (numexpr, lz4 and zstd) are not yet published ready to install, so pip builds them, which needs a C compiler; on Windows on ARM the reader itself is built too. Everything else installs as usual.
 
 ```
 pip install "pycangui[all]"

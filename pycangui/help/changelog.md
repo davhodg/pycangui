@@ -34,6 +34,8 @@ since the last version, and comes out in the next one.
 
 ### Changed
 
+- Python 3.15 needs PySide6 6.12.1, which fixes adapter detection there; pycangui's own workaround for 6.12.0 is gone.
+- CI: each release is also tested on Linux and Windows on ARM; Windows with Python 3.15 runs for releases only.
 - *Plugins > Install and manage plugins...* comes first, the plugin lists being where most plugins come from, and stays open beside the window; installing from a zip is *Install from file...*.
 
 ### Fixed
