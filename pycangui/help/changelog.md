@@ -21,6 +21,7 @@ since the last version, and comes out in the next one.
 - Axis points stored as differences (`DEPOSIT DIFFERENCE`) are read as the points they add up to, and one written keeps the points after it.
 - Cuboids, three-dimensional maps, read and written, their table a map at a time for the Z point chosen; the demo has one.
 - XCP DAQ from a slave that does not describe its DAQ, from the A2L's `DAQ` block; and DAQ lists on identifiers of their own, from the A2L's `XCP_ON_CAN` and the slave's GET_DAQ_ID.
+- XCP: *Slave verifies* on the Transfer tab has the slave check what it was given with PROGRAM_VERIFY, against a value typed or the A2L's `PGM_VERIFY`.
 - XCP: a slave's predefined DAQ lists used, from what the A2L's `PREDEFINED` block says is in them; the demo slave has one.
 - XCP: *From slave* on the Transfer tab reads the slave's flash sectors (GET_PGM_PROCESSOR_INFO, GET_SECTOR_INFO); a flash driver can be downloaded with PROGRAM_PREPARE; areas the A2L says are compressed or encrypted go with PROGRAM_FORMAT.
 - XCP: GET_ID of every kind under the *A2L* button, and the slave's own A2L uploaded and loaded.

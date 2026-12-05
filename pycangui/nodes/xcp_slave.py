@@ -26,7 +26,8 @@ BUILD_CHECKSUM answers with CRC-32. GET_PGM_PROCESSOR_INFO and
 GET_SECTOR_INFO say the two sectors resources/demo.a2l has, names and all;
 PROGRAM_PREPARE lets a flash driver be downloaded from 0x3000 with PGM
 unlocked; and PROGRAM_FORMAT takes one user-defined encryption, every byte
-inverted, which the slave undoes as it programs.
+inverted, which the slave undoes as it programs. PROGRAM_VERIFY checks the
+header, or a CRC-32 sent it.
 
 Large transfers go in blocks, as a slave that has to move maps and flash
 images quickly offers: one UPLOAD is answered in as many packets as its
@@ -126,6 +127,7 @@ GET_SECTOR_INFO = 0xCD
 PROGRAM_PREPARE = 0xCC
 PROGRAM_FORMAT = 0xCB
 PROGRAM_NEXT = 0xCA
+PROGRAM_VERIFY = 0xC8
 CLEAR_DAQ_LIST = 0xE3
 SET_DAQ_PTR = 0xE2
 WRITE_DAQ = 0xE1
@@ -153,6 +155,7 @@ ERR_PAGE_NOT_VALID = 0x26
 ERR_MODE_NOT_VALID = 0x27
 ERR_SEGMENT_NOT_VALID = 0x28
 ERR_GENERIC = 0x31
+ERR_VERIFY = 0x32
 ERR_SEQUENCE = 0x29
 ERR_ACCESS_DENIED = 0x24
 ERR_DAQ_ACTIVE = 0x11
@@ -246,6 +249,13 @@ IDENT_ADDRESS = 0x10000
 SECTORS = ((b"application", 0x4000, 0x3000, 1, 0), (b"header", 0x7000, 0x1000, 0, 1))
 #: GET_PGM_PROCESSOR_INFO's PGM_PROPERTIES: absolute addresses only.
 PGM_ABSOLUTE = 0x01
+#: PROGRAM_VERIFY, the slave's own check: run, its routine finds the header
+#: valid (it starts VALID); sent a value, that is the CRC-32 of the code
+#: areas (the application sector, verification type 2) or of the whole flash
+#: (type 4). There are no calibration areas in the flash, so type 1 is refused.
+HEADER_MARK = b"VALID"
+VERIFY_CODE, VERIFY_ALL = 0x0002, 0x0004
+
 #: Where a flash driver may be put, after PROGRAM_PREPARE: RAM nothing else uses.
 DRIVER_START = 0x3000
 DRIVER_END = 0x4000
@@ -993,10 +1003,32 @@ def _programming(node, command: int, data: bytes) -> bytes:
         # reserved, COMM_MODE_PGM, MAX_CTO_PGM, MAX_BS_PGM, MIN_ST_PGM, QUEUE_SIZE_PGM
         return bytes([POSITIVE, 0x00, MASTER_BLOCK_MODE, MAX_CTO, MAX_BS, 0x00, 0x00])
 
-    if command not in (PROGRAM_CLEAR, PROGRAM, PROGRAM_NEXT, PROGRAM_RESET, PROGRAM_FORMAT):
+    if command not in (
+        PROGRAM_CLEAR,
+        PROGRAM,
+        PROGRAM_NEXT,
+        PROGRAM_RESET,
+        PROGRAM_FORMAT,
+        PROGRAM_VERIFY,
+    ):
         return bytes([ERROR, ERR_CMD_UNKNOWN])
     if not node.state.programming:
         return bytes([ERROR, ERR_SEQUENCE])
+
+    if command == PROGRAM_VERIFY:
+        mode, kind = data[1], _word(data, 2)
+        value = struct.unpack_from("<I", data, 4)[0]
+        memory = node.state.memory
+        if mode == 0:
+            header = SECTORS[1][1]
+            good = memory[header : header + len(HEADER_MARK)] == HEADER_MARK
+        elif kind in (VERIFY_CODE, VERIFY_ALL):
+            _name, start, size, *_orders = SECTORS[0]
+            end = start + size if kind == VERIFY_CODE else FLASH_END
+            good = zlib.crc32(bytes(memory[start:end])) & 0xFFFFFFFF == value
+        else:
+            return bytes([ERROR, ERR_OUT_OF_RANGE])
+        return bytes([POSITIVE] if good else [ERROR, ERR_VERIFY])
 
     if command == PROGRAM_FORMAT:
         # Compression, encryption, programming method, access method: the

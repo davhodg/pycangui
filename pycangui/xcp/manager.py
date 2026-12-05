@@ -112,6 +112,11 @@ class FlashOptions:
     #: Code downloaded to the slave before programming, each segment after
     #: a PROGRAM_PREPARE: a flash driver, for a slave that needs one.
     driver: images.Image | None = None
+    #: PROGRAM_VERIFY once everything is written: what the slave checks
+    #: (VERIFY_*), or None not to ask; and the value it checks against, or
+    #: None for it to run its own check.
+    slave_verify: int | None = None
+    verify_value: int | None = None
 
 
 class _CancelledError(Exception):
@@ -1727,6 +1732,10 @@ class XcpManager(QObject):
                 said(f"{label}: wrote {written} bytes to {name}")
             if options.write_with == PROGRAM:
                 engine.set_program_format(None)
+                if options.slave_verify is not None:
+                    self._step()
+                    engine.program_verify(options.slave_verify, options.verify_value)
+                    said(f"{label}: PROGRAM_VERIFY -- the slave says it is good")
             runs = plan.runs
             if options.write_with == PROGRAM:
                 # Compressed or encrypted data is not what ends up in memory.

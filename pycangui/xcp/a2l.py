@@ -537,6 +537,9 @@ class Area:
     method: int = 0
     compression: int = 0
     encryption: int = 0
+    #: The value PROGRAM_VERIFY sends the slave, from its memory segment's
+    #: ``PGM_VERIFY``; None where the A2L gives none.
+    pgm_verify: int | None = None
 
     @property
     def end(self) -> int:
@@ -922,11 +925,15 @@ class A2l:
         return [replace(a, clear_order=n, program_order=n) for n, a in enumerate(flashed)]
 
     def formatted(self, sector: Area) -> Area:
-        """A sector with its memory segment's compression and encryption."""
+        """A sector with its memory segment's compression, encryption and
+        PGM_VERIFY value."""
         for segment in self.memory_segments:
             if segment.address <= sector.address < segment.end:
                 return replace(
-                    sector, compression=segment.compression, encryption=segment.encryption
+                    sector,
+                    compression=segment.compression,
+                    encryption=segment.encryption,
+                    pgm_verify=segment.pgm_verify,
                 )
         return sector
 
@@ -2059,6 +2066,8 @@ def _memory_segments(module: _Block) -> list[Area]:
             methods = [_integer(w) for w in segment.fields()[3:5]]
             if len(methods) == 2 and None not in methods:
                 area = replace(area, compression=methods[0], encryption=methods[1])
+            if verify := segment.after("PGM_VERIFY"):
+                area = replace(area, pgm_verify=_integer(verify[0]))
             break
         if kind in NOT_FLASHED:
             area = replace(area, memory=f"{memory} ({kind})")

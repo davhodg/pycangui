@@ -451,3 +451,4 @@ def test_ccp_has_no_reset_to_offer(ccp, tmp_path):
     manager, _slave = ccp
     _view, tab, _agree = _tab(manager, tmp_path, _firmware())
     assert not tab.reset.isEnabled()
+    assert not tab.slave_verify.isEnabled(), "nor PROGRAM_VERIFY"

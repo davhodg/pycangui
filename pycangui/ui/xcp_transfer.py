@@ -40,7 +40,7 @@ from pycangui.uds import images
 from pycangui.ui import folders, fonts, icons
 from pycangui.ui.confirm import Confirmations
 from pycangui.ui.persist import remember
-from pycangui.xcp import checksum
+from pycangui.xcp import VERIFY_ALL, VERIFY_TYPES, checksum
 from pycangui.xcp import transfer as plans
 from pycangui.xcp.a2l import Area
 from pycangui.xcp.manager import (
@@ -118,6 +118,17 @@ DRIVER_TIP = (
     "segment is announced with PROGRAM_PREPARE and downloaded, before\n"
     "PROGRAM_START. An Intel HEX or S-record file, which says where it goes.\n"
     "Leave it empty for a slave that needs none, which is most."
+)
+SLAVE_VERIFY_TIP = (
+    "PROGRAM_VERIFY once everything is written, before any reset: the slave\n"
+    "checks for itself that what it was given fits. XCP only, and what it\n"
+    "checks is the project's own."
+)
+VERIFY_TYPE_TIP = "What the slave is asked to check: PROGRAM_VERIFY's verification type."
+VERIFY_VALUE_TIP = (
+    "The value the slave checks against, in hex: its project decides what it\n"
+    "means. Empty takes the A2L's PGM_VERIFY where the areas have one, and\n"
+    "otherwise has the slave run its own check, with no value."
 )
 RESET_TIP = "PROGRAM_RESET once it is done, so the slave starts what it was given. XCP only."
 CANCEL_TIP = (
@@ -218,6 +229,18 @@ class TransferTab(QWidget):
                 self.checksum.addItem(name, kind)
         self.reset = QCheckBox("Reset after")
         self.reset.setToolTip(RESET_TIP)
+        self.slave_verify = QCheckBox("Slave verifies")
+        self.slave_verify.setToolTip(SLAVE_VERIFY_TIP)
+        self.verify_type = QComboBox()
+        self.verify_type.setToolTip(VERIFY_TYPE_TIP)
+        for kind, name in VERIFY_TYPES.items():
+            self.verify_type.addItem(name, kind)
+        self.verify_type.setCurrentIndex(self.verify_type.findData(VERIFY_ALL))
+        self.verify_value = QLineEdit()
+        self.verify_value.setFont(mono)
+        self.verify_value.setToolTip(VERIFY_VALUE_TIP)
+        self.verify_value.setFixedWidth(fonts.width_for(self.verify_value, "A2L 0xFFFFFFFF"))
+        self.slave_verify.toggled.connect(lambda _on: self._on_operation())
         self.driver = QLineEdit()
         self.driver.setPlaceholderText("None: Intel HEX or S-record")
         self.driver.setToolTip(DRIVER_TIP)
@@ -273,7 +296,17 @@ class TransferTab(QWidget):
                 self.reset,
             )
         )
-        layout.addLayout(row("Flash driver", self.driver, self.driver_browse, stretch=1))
+        layout.addLayout(
+            row(
+                "Flash driver",
+                self.driver,
+                self.driver_browse,
+                self.slave_verify,
+                self.verify_type,
+                self.verify_value,
+                stretch=1,
+            )
+        )
         layout.addLayout(row(self.start, self.bar, self.stop, stretch=1))
 
         for key, widget in (
@@ -284,6 +317,9 @@ class TransferTab(QWidget):
             ("xcp.transfer.checksum", self.checksum),
             ("xcp.transfer.reset", self.reset),
             ("xcp.transfer.driver", self.driver),
+            ("xcp.transfer.slave_verify", self.slave_verify),
+            ("xcp.transfer.verify_type", self.verify_type),
+            ("xcp.transfer.verify_value", self.verify_value),
         ):
             remember(ctx, key, widget)
         self.operation.currentIndexChanged.connect(lambda _i: self._on_operation())
@@ -321,6 +357,11 @@ class TransferTab(QWidget):
         )
         self.driver.setEnabled(op == PROGRAM)
         self.driver_browse.setEnabled(op == PROGRAM)
+        xcp = self.manager.protocol == "XCP"  # CCP has no PROGRAM_VERIFY
+        self.slave_verify.setEnabled(op == PROGRAM and xcp)
+        asked = op == PROGRAM and xcp and self.slave_verify.isChecked()
+        self.verify_type.setEnabled(asked)
+        self.verify_value.setEnabled(asked)
         self.start.setText(dict(OPERATIONS)[op].split(" (")[0])
         pictures = {"upload": icons.UPLOAD, "checksum": icons.CALCULATE}
         icons.beside(self.start, pictures.get(op, icons.DOWNLOAD))
@@ -527,6 +568,7 @@ class TransferTab(QWidget):
                 method=old.method if old else 0,
                 compression=old.compression if old else 0,
                 encryption=old.encryption if old else 0,
+                pgm_verify=old.pgm_verify if old else None,
             )
         except (AttributeError, ValueError):
             return None
@@ -547,6 +589,10 @@ class TransferTab(QWidget):
         self._filling = False
         self.remove.setEnabled(self.table.rowCount() > 0)
         self.summary.setText(self._describe(plan))
+        given = self._a2l_verify_value()
+        self.verify_value.setPlaceholderText(
+            "its own check" if given is None else f"A2L 0x{given:X}"
+        )
 
     def _describe(self, plan) -> str:
         op, areas = self._op(), self.areas()
@@ -592,7 +638,7 @@ class TransferTab(QWidget):
         try:
             options = self.options()
         except images.ImageError as exc:
-            self._say(f"Transfer: flash driver: {exc}")
+            self._say(f"Transfer: {exc}")
             return
         plan = self.manager.plan(self._image, areas, options.outside_too)
         if not plan.runs:
@@ -602,8 +648,22 @@ class TransferTab(QWidget):
             return
         self.manager.flash(self._image, areas, options)
 
+    def _a2l_verify_value(self) -> int | None:
+        """The PGM_VERIFY value of the first ticked area the A2L gives one."""
+        return next((a.pgm_verify for a in self.areas() if a.pgm_verify is not None), None)
+
+    def _verify_value(self) -> int | None:
+        typed = self.verify_value.text().strip()
+        if not typed:
+            return self._a2l_verify_value()
+        try:
+            return int(typed, 16)
+        except ValueError as exc:
+            raise images.ImageError(f"{typed!r} is not a value in hex") from exc
+
     def options(self) -> FlashOptions:
         op = self._op()
+        verifies = op == PROGRAM and self.slave_verify.isEnabled() and self.slave_verify.isChecked()
         return FlashOptions(
             write_with=op,
             clear=op == PROGRAM and self.erase.isChecked(),
@@ -613,6 +673,8 @@ class TransferTab(QWidget):
             reset=self.reset.isEnabled() and self.reset.isChecked(),
             outside_too=self.outside.isChecked(),
             driver=self._driver() if op == PROGRAM else None,
+            slave_verify=self.verify_type.currentData() if verifies else None,
+            verify_value=self._verify_value() if verifies else None,
         )
 
     def _agree(self, op: str, plan) -> bool:
@@ -644,6 +706,7 @@ def _area_to_settings(area: Area) -> dict:
         "method": area.method,
         "compression": area.compression,
         "encryption": area.encryption,
+        "pgm_verify": area.pgm_verify,
     }
 
 
@@ -664,9 +727,14 @@ def _areas_from_settings(saved) -> tuple[list[Area], list[bool]]:
                     method=int(entry.get("method", 0)),
                     compression=int(entry.get("compression", 0)),
                     encryption=int(entry.get("encryption", 0)),
+                    pgm_verify=_optional(entry.get("pgm_verify")),
                 )
             )
         except (KeyError, TypeError, ValueError, AttributeError):
             continue  # a hand-edited settings.json
         ticked.append(bool(entry.get("on", True)))
     return areas, ticked
+
+
+def _optional(value) -> int | None:
+    return None if value is None else int(value)

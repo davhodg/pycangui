@@ -316,6 +316,16 @@ file's areas back.
   program their flash. Each segment of the file chosen -- Intel HEX or
   S-record, so it says where it goes -- is announced with PROGRAM_PREPARE and
   downloaded, before PROGRAM_START. Most slaves need none, and it is left empty.
+- **Slave verifies** sends PROGRAM_VERIFY once everything is written, before
+  any reset, for the slave to check for itself that what it was given fits --
+  its calibration areas, its code areas or the whole flash, as chosen beside
+  it. With a value, in hex, the slave checks against that; left empty, the
+  value is the A2L's `PGM_VERIFY` (in the XCP `SEGMENT` of an area's memory
+  segment) where there is one, and otherwise the slave runs its own check.
+  What either means is the project's to say. A slave that finds it wrong
+  fails the flash. XCP only. The demo slave's own check is that the header
+  starts *VALID*, and the value it takes is the CRC-32 of the code areas or
+  of the whole flash.
 
 Before programming, the slave is asked how it programs
 (GET_PGM_PROCESSOR_INFO), or the A2L's `PGM` block is taken for one that will

@@ -49,6 +49,7 @@ from pycangui.xcp import (
     CMD_PROGRAM_PREPARE,
     CMD_PROGRAM_RESET,
     CMD_PROGRAM_START,
+    CMD_PROGRAM_VERIFY,
     CMD_SET_CAL_PAGE,
     CMD_SET_MTA,
     CMD_SET_REQUEST,
@@ -81,6 +82,8 @@ from pycangui.xcp import (
     RESOURCE_DAQ,
     RESOURCE_PGM,
     SESSION_STORE_CAL,
+    VERIFY_RUN,
+    VERIFY_VALUE,
     CalPage,
     ConnectInfo,
     PgmProcessor,
@@ -163,6 +166,7 @@ TIMEOUT_OF = {
     CMD_PROGRAM_CLEAR: "T4",
     CMD_PROGRAM: "T5",
     CMD_PROGRAM_RESET: "T5",
+    CMD_PROGRAM_VERIFY: "T5",
     CMD_CONNECT: "T6",
 }
 #: How many times a command whose answer did not come is sent again, after a
@@ -229,6 +233,7 @@ _NAMES = {
     CMD_GET_SECTOR_INFO: "GET_SECTOR_INFO",
     CMD_PROGRAM_PREPARE: "PROGRAM_PREPARE",
     CMD_PROGRAM_FORMAT: "PROGRAM_FORMAT",
+    CMD_PROGRAM_VERIFY: "PROGRAM_VERIFY",
     CMD_GET_PAG_PROCESSOR_INFO: "GET_PAG_PROCESSOR_INFO",
     CMD_GET_SEGMENT_INFO: "GET_SEGMENT_INFO",
     CMD_GET_PAGE_INFO: "GET_PAGE_INFO",
@@ -360,6 +365,11 @@ class XcpEngine(ABC):
         """Say that code is about to be downloaded to *address*, to program
         with (XCP PROGRAM_PREPARE). The code itself goes with ``write``."""
         raise UnsupportedError(f"{self.protocol} has no PROGRAM_PREPARE")
+
+    def program_verify(self, kind: int, value: int | None = None) -> None:
+        """Have the slave check what it was given (XCP PROGRAM_VERIFY): its own
+        routine, or against ``value``. What it checks is ``kind``, VERIFY_*."""
+        raise UnsupportedError(f"{self.protocol} has no PROGRAM_VERIFY")
 
     def set_program_format(self, fmt: ProgramFormat | None) -> None:
         """How the data ``program`` is given next is formatted (XCP
@@ -1109,6 +1119,12 @@ class NativeCanEngine(XcpEngine):
 
     #: PROGRAM_FORMAT sent before each PROGRAM, or None for plain data.
     _program_format: ProgramFormat | None = None
+
+    def program_verify(self, kind: int, value: int | None = None) -> None:
+        # The mode, the verification type, then the value, project specific.
+        mode = VERIFY_RUN if value is None else VERIFY_VALUE
+        payload = bytes([mode]) + self._word(kind) + self._pack_address(value or 0)
+        self.command(CMD_PROGRAM_VERIFY, payload, repeat=False)
 
     def set_program_format(self, fmt: ProgramFormat | None) -> None:
         self._program_format = None if fmt is None or fmt.plain else fmt

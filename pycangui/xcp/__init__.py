@@ -7,7 +7,8 @@ flashing is implemented: CONNECT / DISCONNECT, GET_STATUS, GET_COMM_MODE_INFO, G
 SYNCH, SET_MTA + UPLOAD / SHORT_UPLOAD, DOWNLOAD and DOWNLOAD_NEXT, GET_SEED / UNLOCK (key
 from a hook), BUILD_CHECKSUM, and the programming commands PROGRAM_START, PROGRAM_CLEAR,
 PROGRAM, PROGRAM_NEXT and PROGRAM_RESET -- in block mode where the slave offers it --
-with GET_PGM_PROCESSOR_INFO, GET_SECTOR_INFO, PROGRAM_PREPARE and PROGRAM_FORMAT,
+with GET_PGM_PROCESSOR_INFO, GET_SECTOR_INFO, PROGRAM_PREPARE, PROGRAM_FORMAT and
+PROGRAM_VERIFY,
 and calibration pages: GET_PAG_PROCESSOR_INFO, GET_SEGMENT_INFO, GET_PAGE_INFO,
 GET_CAL_PAGE, SET_CAL_PAGE and COPY_CAL_PAGE.
 Measurements are polled with SHORT_UPLOAD into the signal hub; DAQ lists are a later
@@ -52,6 +53,7 @@ CMD_GET_SECTOR_INFO = 0xCD
 CMD_PROGRAM_PREPARE = 0xCC
 CMD_PROGRAM_FORMAT = 0xCB
 CMD_PROGRAM_NEXT = 0xCA
+CMD_PROGRAM_VERIFY = 0xC8
 
 #: CONNECT's COMM_MODE_BASIC: the slave sends an UPLOAD's answer in several
 #: packets, and it answers GET_COMM_MODE_INFO.
@@ -284,6 +286,20 @@ PGM_ENCRYPTION = 0x10
 PGM_ENCRYPTION_REQUIRED = 0x20
 PGM_NON_SEQUENTIAL = 0x40
 PGM_NON_SEQUENTIAL_REQUIRED = 0x80
+
+#: PROGRAM_VERIFY's verification types: what the slave checks.
+VERIFY_CAL_AREAS = 0x0001
+VERIFY_CODE_AREAS = 0x0002
+VERIFY_ALL = 0x0004
+VERIFY_TYPES = {
+    VERIFY_CAL_AREAS: "Calibration areas",
+    VERIFY_CODE_AREAS: "Code areas",
+    VERIFY_ALL: "Whole flash",
+}
+#: PROGRAM_VERIFY's modes: the slave runs its own check, or is sent a value
+#: to check against.
+VERIFY_RUN = 0
+VERIFY_VALUE = 1
 
 #: GET_ID's request types.
 ID_TEXT = 0

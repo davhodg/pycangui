@@ -8,6 +8,7 @@ itself too."""
 from __future__ import annotations
 
 import struct
+import zlib
 
 import pytest
 from PySide6.QtCore import QCoreApplication
@@ -34,6 +35,9 @@ from pycangui.xcp import (
     PGM_COMPRESSION,
     PGM_ENCRYPTION_REQUIRED,
     PGM_FUNCTIONAL,
+    VERIFY_ALL,
+    VERIFY_CAL_AREAS,
+    VERIFY_CODE_AREAS,
     PgmProcessor,
     ProgramFormat,
 )
@@ -42,6 +46,7 @@ from pycangui.xcp.manager import VERIFY_NONE, FlashOptions
 
 GET_PGM_PROCESSOR_INFO, GET_SECTOR_INFO = 0xCE, 0xCD
 PROGRAM_PREPARE, PROGRAM_FORMAT, PROGRAM, SET_MTA = 0xCC, 0xCB, 0xD0, 0xF6
+PROGRAM_VERIFY = 0xC8
 
 
 class PgmSlave(FakeSlave):
@@ -65,7 +70,7 @@ class PgmSlave(FakeSlave):
                 return bytes([0xFF, len(name)])
             info = address if mode == 0 else size
             return bytes([0xFF, clear, program, method]) + struct.pack("<I", info)
-        if data[0] in (PROGRAM_PREPARE, PROGRAM_FORMAT):
+        if data[0] in (PROGRAM_PREPARE, PROGRAM_FORMAT, PROGRAM_VERIFY):
             return bytes([0xFF])
         if data[0] == PROGRAM:
             return bytes([0xFF])
@@ -130,6 +135,14 @@ def test_program_format_comes_after_set_mta_and_before_program():
     assert PROGRAM_FORMAT not in [frame[0] for frame in slave.sent], "plain is not said"
 
 
+def test_program_verify_sends_the_mode_the_type_and_the_value():
+    slave, engine = connected()
+    engine.program_verify(VERIFY_CODE_AREAS, 0x12345678)
+    assert slave.sent[0][:8] == bytes([PROGRAM_VERIFY, 1, 2, 0, 0x78, 0x56, 0x34, 0x12])
+    engine.program_verify(VERIFY_ALL)
+    assert slave.sent[1][:8] == bytes([PROGRAM_VERIFY, 0, 4, 0, 0, 0, 0, 0]), "its own check"
+
+
 def test_get_id_gives_the_bytes_of_any_kind():
     _slave, engine = connected()
     assert engine.get_id_bytes(1) == b"fake.a2l"
@@ -166,6 +179,14 @@ def test_a_sectors_format_is_its_method_and_its_segments_compression_and_encrypt
     assert inside.format == ProgramFormat(0x81, 0x82, 0x83)
     assert outside.format.plain, "in no segment, unformatted"
     assert a2l.pgm_processor == PgmProcessor(PGM_ABSOLUTE | PGM_FUNCTIONAL, 2)
+
+
+def test_a_segments_pgm_verify_value_is_its_sectors():
+    text = A2L.replace(
+        "/begin SEGMENT 0 1 0 0x81 0x82", "/begin SEGMENT 0 1 0 0x81 0x82 PGM_VERIFY 0xCAFE"
+    )
+    inside, outside = A2l.parse(text).flash_areas()
+    assert inside.pgm_verify == 0xCAFE and outside.pgm_verify is None
 
 
 def test_the_demo_a2l_says_plain_absolute_programming():
@@ -299,3 +320,45 @@ def test_the_slaves_a2l_is_loaded_once_fetched(xcp, tmp_path, monkeypatch):  # n
     view._fetch_a2l()
     wait_until(lambda: loaded, timeout=30.0)
     assert loaded == [str(path)] and path.is_file()
+
+
+# --- PROGRAM_VERIFY against the demo ---------------------------------------------------------
+def test_the_demo_slave_checks_the_header_itself(xcp):  # noqa: F811
+    manager, _slave = xcp
+    options = FlashOptions(slave_verify=VERIFY_ALL)
+    assert _run(manager, lambda: manager.flash(_firmware(), _areas(), options))
+
+
+def test_the_demo_slave_finds_a_flash_without_its_header_bad(xcp):  # noqa: F811
+    manager, slave = xcp
+    application = _firmware().segments[0]
+    image = Image("fw.hex", "Intel HEX", (application,))
+    options = FlashOptions(slave_verify=VERIFY_ALL, verify=VERIFY_NONE)
+    assert not _run(manager, lambda: manager.flash(image, _areas(), options))
+    assert slave.memory[APPLICATION : APPLICATION + 4] == application.data[:4], "written first"
+
+
+def test_the_demo_slave_checks_a_crc_sent_it(xcp):  # noqa: F811
+    manager, slave = xcp
+    image = _firmware()
+    application = bytes(image.segments[0].data).ljust(0x3000, b"\xff")
+    right = zlib.crc32(application)
+    options = FlashOptions(slave_verify=VERIFY_CODE_AREAS, verify_value=right)
+    assert _run(manager, lambda: manager.flash(image, _areas(), options))
+    options = FlashOptions(slave_verify=VERIFY_CODE_AREAS, verify_value=right ^ 1)
+    assert not _run(manager, lambda: manager.flash(image, _areas(), options))
+    options = FlashOptions(slave_verify=VERIFY_CAL_AREAS, verify_value=right)
+    assert not _run(manager, lambda: manager.flash(image, _areas(), options)), "none in flash"
+    assert slave.memory[HEADER : HEADER + 5] == b"VALID"
+
+
+def test_slave_verifies_in_the_tab_takes_the_a2ls_value_unless_one_is_typed(xcp, tmp_path):  # noqa: F811
+    manager, _slave = xcp
+    _view, tab, _agree = _tab(manager, tmp_path, _firmware())
+    tab._fill([Area("application", APPLICATION, 0x3000, 0, 0, pgm_verify=0xBEEF)])
+    tab.slave_verify.setChecked(True)
+    assert tab.options().slave_verify == VERIFY_ALL and tab.options().verify_value == 0xBEEF
+    tab.verify_value.setText("1234")
+    assert tab.options().verify_value == 0x1234
+    tab.slave_verify.setChecked(False)
+    assert tab.options().slave_verify is None
