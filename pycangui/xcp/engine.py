@@ -81,6 +81,11 @@ from pycangui.xcp import (
     daq,
 )
 
+#: XCP on CAN's own commands come under one command code, each by a sub-command:
+#: GET_DAQ_ID asks which identifier a DAQ list is sent on.
+CMD_TRANSPORT_LAYER = 0xF2
+SUB_GET_DAQ_ID = 0xFE
+
 #: How long a classic CAN frame is: what a padded command is filled out to.
 CAN_FRAME = 8
 #: CONNECT's address granularity bits, as bytes in one element.
@@ -372,6 +377,15 @@ class XcpEngine(ABC):
     #: resources are protected (XCP's GET_STATUS) or has to be asked for a seed.
     daq_resource = RESOURCE_DAQ
     says_protection = True
+    #: What the A2L says of the slave's DAQ, for a slave that will not say
+    #: itself: its processor, and its own lists.
+    known_processor: daq.Processor | None = None
+    known_lists: tuple[daq.StaticList, ...] = ()
+    #: The identifiers the A2L says DAQ lists come on besides the response's,
+    #: each with whether it is 29-bit; and those listened to now, the slave's
+    #: own word on the lists running added.
+    known_daq_ids: tuple[tuple[int, bool], ...] = ()
+    daq_ids: frozenset[tuple[int, bool]] = frozenset()
 
     def offers_daq(self, info: ConnectInfo) -> bool:
         """Whether to ask the slave about DAQ lists on connecting: XCP's
@@ -445,6 +459,16 @@ class AnswerTap(can.Listener):
         if (
             msg.is_rx
             and not msg.is_error_frame
+            and (msg.arbitration_id, bool(msg.is_extended_id)) in getattr(engine, "daq_ids", ())
+            and msg.arbitration_id != engine.res_id
+        ):
+            # An identifier of the DAQ lists' own carries nothing else.
+            if msg.data and (on_daq := getattr(engine, "on_daq", None)) is not None:
+                on_daq(bytes(msg.data), self._bus.now())
+            return
+        if (
+            msg.is_rx
+            and not msg.is_error_frame
             and msg.arbitration_id == engine.res_id
             and bool(msg.is_extended_id) == engine.extended
         ):
@@ -501,6 +525,8 @@ class NativeCanEngine(XcpEngine):
         #: T1 to T7, in seconds: the A2L's PROTOCOL_LAYER, where the manager has one.
         self.timeouts = dict(DEFAULT_TIMEOUTS)
         self.on_daq = None
+        #: Whether to ask GET_DAQ_ID, which is optional: until a slave refuses it.
+        self._asks_daq_id = True
         #: When each event was last reported, by its code.
         self._events_said: dict[int, float] = {}
         self._answers = AnswerTap(bus, self)
@@ -538,12 +564,16 @@ class NativeCanEngine(XcpEngine):
         return False
 
     def owns_frame(self, frame: Frame) -> str | None:
-        if self.cmd_id == NO_ID or frame.extended != self.extended:
+        if self.cmd_id == NO_ID:
             return None
+        if frame.extended != self.extended:
+            return "XCP DAQ" if (frame.can_id, frame.extended) in self.daq_ids else None
         if frame.can_id == self.cmd_id:
             return "XCP cmd"
         if frame.can_id == self.res_id:
             return "XCP resp"
+        if (frame.can_id, frame.extended) in self.daq_ids:
+            return "XCP DAQ"
         return None
 
     def command(
@@ -669,6 +699,7 @@ class NativeCanEngine(XcpEngine):
     # --- XcpEngine ------------------------------------------------------------
     def connect(self) -> ConnectInfo:
         r = self.command(CMD_CONNECT, bytes([0x00]))
+        self._asks_daq_id = True
         # resource, commModeBasic, maxCTO, maxDTO(2), protocol version, transport version
         big_endian = bool(r[1] & 0x01)
         # Bits 1 and 2: the address granularity, as BYTE, WORD or DWORD.
@@ -1027,17 +1058,49 @@ class NativeCanEngine(XcpEngine):
         return struct.pack(">H" if self._big_endian else "<H", value)
 
     def daq_processor(self) -> daq.Processor:
-        # Parsed with the PID in front, as the slave sent them.
-        answer = bytes([PID_RES]) + self.command(daq.CMD_GET_DAQ_PROCESSOR_INFO)
+        """GET_DAQ_PROCESSOR_INFO and GET_DAQ_RESOLUTION_INFO, both optional:
+        what a slave without one says nothing of is the A2L's DAQ block."""
+        known = self.known_processor
+        try:
+            # Parsed with the PID in front, as the slave sent them.
+            answer = bytes([PID_RES]) + self.command(daq.CMD_GET_DAQ_PROCESSOR_INFO)
+        except XcpError as exc:
+            if exc.code != ERR_CMD_UNKNOWN or known is None:
+                raise
+            self._say("GET_DAQ_PROCESSOR_INFO unknown: the A2L's DAQ block is used")
+            return replace(known, granularity=self._granularity)
         processor = daq.parse_processor(answer, self._big_endian)
-        answer = bytes([PID_RES]) + self.command(daq.CMD_GET_DAQ_RESOLUTION_INFO)
-        processor = daq.with_resolution(processor, answer, self._big_endian)
+        try:
+            answer = bytes([PID_RES]) + self.command(daq.CMD_GET_DAQ_RESOLUTION_INFO)
+        except XcpError as exc:
+            if exc.code != ERR_CMD_UNKNOWN or known is None:
+                raise
+            self._say("GET_DAQ_RESOLUTION_INFO unknown: the A2L's DAQ block is used")
+            processor = replace(
+                processor,
+                timestamp_size=known.timestamp_size if processor.timestamp_size else 0,
+                timestamp_tick=known.timestamp_tick,
+                timestamp_fixed=known.timestamp_fixed,
+                max_entry_size=known.max_entry_size,
+                entry_granularity=known.entry_granularity,
+            )
+        else:
+            processor = daq.with_resolution(processor, answer, self._big_endian)
         return replace(processor, granularity=self._granularity)
 
     def daq_lists(self, processor: daq.Processor) -> list[daq.StaticList]:
+        """GET_DAQ_LIST_INFO for each list, optional: a slave without it has
+        the lists of the A2L's DAQ block."""
+        known = {each.number: each for each in self.known_lists}
         lists = []
         for number in range(processor.max_daq):
-            answer = self.command(daq.CMD_GET_DAQ_LIST_INFO, bytes([0]) + self._word(number))
+            try:
+                answer = self.command(daq.CMD_GET_DAQ_LIST_INFO, bytes([0]) + self._word(number))
+            except XcpError as exc:
+                if exc.code != ERR_CMD_UNKNOWN or not known:
+                    raise
+                self._say("GET_DAQ_LIST_INFO unknown: the A2L's DAQ lists are used")
+                return [known[n] for n in sorted(known) if n < processor.max_daq]
             lists.append(daq.parse_list_info(number, bytes([PID_RES]) + answer, self._big_endian))
         return lists
 
@@ -1106,12 +1169,37 @@ class NativeCanEngine(XcpEngine):
             select = bytes([daq.SELECT]) + word(each.number)
             answer = self.command(daq.CMD_START_STOP_DAQ_LIST, select)
             first_pids[each.number] = answer[0] if answer else 0
+        self._listen_for(plan)
         if plan.lists:
             self.command(daq.CMD_START_STOP_SYNCH, bytes([daq.SYNCH_START_SELECTED]))
         return first_pids
 
     def daq_stop(self) -> None:
         self.command(daq.CMD_START_STOP_SYNCH, bytes([daq.SYNCH_STOP_ALL]))
+
+    def _listen_for(self, plan: daq.Plan) -> None:
+        """The identifiers the lists come on: the A2L's, and each list's own as
+        GET_DAQ_ID says, where the slave has it. Asked before the lists start,
+        so that their first packets are not missed."""
+        ids = set(self.known_daq_ids)
+        if self._asks_daq_id:
+            for each in plan.lists:
+                try:
+                    # CAN_ID_FIXED, reserved, then the identifier as a DWORD
+                    answer = self.command(
+                        CMD_TRANSPORT_LAYER,
+                        bytes([SUB_GET_DAQ_ID]) + self._word(each.number),
+                        repeat=False,
+                    )
+                except (XcpError, TimeoutError):
+                    self._asks_daq_id = False  # optional: asked no more this session
+                    break
+                if len(answer) >= 7:
+                    can_id = struct.unpack(">I" if self._big_endian else "<I", answer[3:7])[0]
+                    extended = bool(can_id & 0x80000000) or self.extended
+                    ids.add((can_id & 0x1FFFFFFF, extended))
+        ids.discard((self.res_id, self.extended))
+        self.daq_ids = frozenset(ids)
 
     def close(self) -> None:
         self._answers.close()

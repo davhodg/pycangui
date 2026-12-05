@@ -276,6 +276,12 @@ class XcpManager(QObject):
             return
         ids = self.a2l.xcp_on_can if self.a2l is not None else None
         self.engine.pad = bool(ids and ids.padded)
+        if hasattr(self.engine, "known_daq_ids"):
+            # Where the DAQ lists may come from, and what the slave's DAQ is
+            # where the slave will not say.
+            self.engine.known_daq_ids = ids.daq_ids if ids else ()
+            self.engine.known_processor = self.a2l.daq_processor if self.a2l else None
+            self.engine.known_lists = tuple(self.a2l.daq_lists) if self.a2l else ()
         if hasattr(self.engine, "timeouts"):
             times = dict(DEFAULT_TIMEOUTS)
             if self.a2l is not None:

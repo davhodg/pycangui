@@ -20,6 +20,7 @@ since the last version, and comes out in the next one.
 - Curves and maps with a `CURVE_AXIS` or `RES_AXIS` are read, against their places along the table; the demo has one.
 - Axis points stored as differences (`DEPOSIT DIFFERENCE`) are read as the points they add up to, and one written keeps the points after it.
 - Cuboids, three-dimensional maps, read and written, their table a map at a time for the Z point chosen; the demo has one.
+- XCP DAQ from a slave that does not describe its DAQ, from the A2L's `DAQ` block; and DAQ lists on identifiers of their own, from the A2L's `XCP_ON_CAN` and the slave's GET_DAQ_ID.
 - XCP: *Store* on the Pages tab saves the slave's calibration in its non-volatile memory, and *Freeze* has a segment store the page in use; a setup the slave says it lost is cleared and made again.
 
 ### Changed

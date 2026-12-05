@@ -177,6 +177,18 @@ the same hook or DLL as **Unlock CAL**, before anything about DAQ is asked.
 Without a key algorithm it says DAQ is not available, and everything is
 polled.
 
+What kind of DAQ the slave has is asked of it (GET_DAQ_PROCESSOR_INFO,
+GET_DAQ_RESOLUTION_INFO and, for fixed lists, GET_DAQ_LIST_INFO). All three
+are optional in XCP, and what a slave without one does not say is taken from
+the A2L's `DAQ` block in its `IF_DATA XCP` -- XCP on CAN's own, where it has
+one -- and the output says so. Without either, DAQ is not available.
+
+The lists' packets come on the slave's response identifier, unless the A2L's
+`XCP_ON_CAN` gives a list or an event identifiers of their own
+(`DAQ_LIST_CAN_ID ... FIXED`, `EVENT_CAN_ID_LIST`); those are listened to as
+well, and so is the identifier the slave names for each list it sends, where
+it answers GET_DAQ_ID. The trace marks them *XCP DAQ*.
+
 CCP has DAQ lists too, and they are always the slave's own: connecting asks
 how many it has (GET_DAQ_SIZE, list by list), and they are filled and started
 the same way. A CCP slave cannot be asked what its events are, so they are

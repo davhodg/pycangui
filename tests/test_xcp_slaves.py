@@ -15,7 +15,7 @@ import pytest
 
 from pycangui.xcp import RESOURCE_CAL, RESOURCE_PGM, daq
 from pycangui.xcp.a2l import A2l
-from pycangui.xcp.engine import DEFAULT_TIMEOUTS, AnswerTap, NativeCanEngine
+from pycangui.xcp.engine import DEFAULT_TIMEOUTS, AnswerTap, NativeCanEngine, XcpError
 
 SEED = bytes(range(0x10, 0x1A))  # ten bytes: more than one frame holds
 KEY = bytes(b ^ 0xFF for b in SEED)
@@ -42,6 +42,10 @@ class FakeSlave:
         self.before: dict[int, list[bytes]] = {}
         #: GET_STATUS's session status byte.
         self.session = 0
+        #: Commands answered ERR_CMD_UNKNOWN, as a slave without them would.
+        self.unknown: set[int] = set()
+        #: What GET_DAQ_ID answers each list is sent on, or None without it.
+        self.daq_id: int | None = None
 
     def undo(self) -> None:
         """Put back what the last command did, for a slave that said it was busy."""
@@ -52,6 +56,10 @@ class FakeSlave:
         g = self.granularity
         command = data[0]
         self._before, self._mta_before = bytearray(self.memory), self.mta
+        if command in self.unknown:
+            return bytes([0xFE, 0x20])
+        if command == 0xF2 and data[1] == 0xFE and self.daq_id is not None:  # GET_DAQ_ID
+            return bytes([0xFF, 1, 0, 0]) + struct.pack("<I", self.daq_id)
         if command == 0xFC:  # SYNCH: answered with ERR_CMD_SYNCH, which means it worked
             return bytes([0xFE, 0x00])
         if command == 0xFA:  # GET_ID: the A2L's name, uploaded from the MTA
@@ -129,12 +137,16 @@ class FakeBus:
             return
         self.deliver(answer)
 
-    def deliver(self, data: bytes) -> None:
-        """A packet from the slave, as the bus reader hands it over."""
+    def deliver(self, data: bytes, can_id: int | None = None) -> None:
+        """A packet from the slave, as the bus reader hands it over: on the
+        response's identifier, or on ``can_id``."""
         engine = self.engine
         tap = SimpleNamespace(_engine=engine, _bus=SimpleNamespace(now=lambda: 0.0))
         message = can.Message(
-            arbitration_id=engine.res_id, data=data, is_extended_id=engine.extended, is_rx=True
+            arbitration_id=engine.res_id if can_id is None else can_id,
+            data=data,
+            is_extended_id=engine.extended,
+            is_rx=True,
         )
         AnswerTap.on_message_received(tap, message)
 
@@ -420,3 +432,79 @@ def test_the_a2l_gives_the_timeouts():
     )
     assert a2l.timeouts["T1"] == pytest.approx(0.025)
     assert a2l.timeouts["T4"] == pytest.approx(4.0) and a2l.timeouts["T7"] == pytest.approx(0.007)
+
+
+# --- DAQ from the A2L, and on identifiers of its own ---------------------------------------------
+A2L_PROCESSOR = daq.Processor(
+    dynamic=True, max_daq=4, max_events=2, timestamp_size=2, timestamp_tick=1e-5
+)
+
+
+def test_a_slave_without_daq_processor_info_has_the_a2ls():
+    slave = FakeSlave()
+    slave.unknown = {daq.CMD_GET_DAQ_PROCESSOR_INFO}
+    engine = engine_for(slave)
+    engine.connect()
+    with pytest.raises(XcpError):
+        engine.daq_processor()
+    engine.known_processor = A2L_PROCESSOR
+    processor = engine.daq_processor()
+    assert (processor.max_daq, processor.timestamp_size) == (4, 2)
+
+
+def test_a_slave_without_resolution_info_has_the_a2ls_timestamps():
+    slave = FakeSlave()
+    slave.unknown = {daq.CMD_GET_DAQ_RESOLUTION_INFO}
+    # DAQ_PROPERTIES: dynamic, timestamps; MAX_DAQ 3, MAX_EVENT 1, MIN_DAQ 0, DAQ_KEY_BYTE 0
+    answers = {daq.CMD_GET_DAQ_PROCESSOR_INFO: bytes([0xFF, 0x11, 3, 0, 1, 0, 0, 0])}
+    real = slave.answer
+    slave.answer = lambda data: answers.get(data[0]) or real(data)
+    engine = engine_for(slave)
+    engine.connect()
+    engine.known_processor = A2L_PROCESSOR
+    processor = engine.daq_processor()
+    assert processor.max_daq == 3, "the slave's own word, where it gives one"
+    assert processor.timestamp_size == 2
+    assert processor.timestamp_tick == pytest.approx(1e-5)
+
+
+def test_a_slave_without_daq_list_info_has_the_a2ls_lists():
+    slave = FakeSlave()
+    slave.unknown = {daq.CMD_GET_DAQ_LIST_INFO}
+    engine = engine_for(slave)
+    engine.connect()
+    lists = (daq.StaticList(0, 2, 4, predefined=True), daq.StaticList(1, 5, 7, fixed_event=1))
+    engine.known_lists = lists
+    assert engine.daq_lists(daq.Processor(dynamic=False, max_daq=2)) == list(lists)
+
+
+def started(engine) -> None:
+    processor = daq.Processor(dynamic=True, max_daq=4)
+    the_plan = daq.plan([daq.Measured("a", 0x100, 2, 0)], processor, 8)
+    engine.daq_start(the_plan, processor)
+
+
+def test_packets_on_the_identifier_get_daq_id_names_are_dtos():
+    slave = FakeSlave()
+    slave.daq_id = 0x7C0
+    engine = engine_for(slave)
+    engine.connect()
+    started(engine)
+    assert (0x7C0, False) in engine.daq_ids
+    got = []
+    engine.on_daq = lambda data, at: got.append(data)
+    engine._bus.deliver(bytes([0, 1, 2]), can_id=0x7C0)
+    engine._bus.deliver(bytes([0, 1, 2]), can_id=0x7C2)
+    assert got == [bytes([0, 1, 2])], "on the list's identifier, and on no other"
+
+
+def test_a_slave_without_get_daq_id_is_asked_once_and_the_a2ls_ids_heard():
+    slave = FakeSlave()
+    engine = engine_for(slave)
+    engine.known_daq_ids = ((0x7C1, False),)
+    engine.connect()
+    started(engine)
+    started(engine)
+    asked = [frame for frame in slave.sent if frame[0] == 0xF2]
+    assert len(asked) == 1
+    assert engine.daq_ids == {(0x7C1, False)}

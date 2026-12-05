@@ -48,7 +48,7 @@ from itertools import pairwise, product
 from pathlib import Path
 
 from pycangui.xcp import DATATYPES, CalPage, layouts
-from pycangui.xcp.daq import EVENT_TIME_UNITS, Event
+from pycangui.xcp.daq import EVENT_TIME_UNITS, TIMESTAMP_UNITS, Event, Processor, StaticList
 from pycangui.xcp.formula import FormulaError, compile_formula
 
 #: Comments, quoted strings, and everything else up to the next space. A string
@@ -568,6 +568,10 @@ class XcpOnCan:
     bitrate: int | None = None
     #: MAX_DLC_REQUIRED: the slave ignores a command shorter than 8 bytes.
     padded: bool = False
+    #: The identifiers DAQ lists come on besides the response's: a list's
+    #: own (DAQ_LIST_CAN_ID ... FIXED) and an event's (EVENT_CAN_ID_LIST),
+    #: each with whether it is 29-bit.
+    daq_ids: tuple[tuple[int, bool], ...] = ()
 
 
 #: Told how far a read has got, from 0 to 1. A big file is seconds of work,
@@ -627,6 +631,10 @@ class A2l:
         self.pages: dict[str, list[CalPage]] = {}
         #: The DAQ events an XCP IF_DATA's DAQ block describes.
         self.daq_events: list[Event] = []
+        #: What an XCP DAQ block says of the slave's DAQ, for a slave that will
+        #: not say itself: its processor, and its lists where it has its own.
+        self.daq_processor: Processor | None = None
+        self.daq_lists: list[StaticList] = []
         #: The DAQ events of CCP's IF_DATA: its RASTERs. A CCP slave cannot
         #: be asked for them, so without these it has none.
         self.ccp_events: list[Event] = []
@@ -977,6 +985,8 @@ class A2l:
             self.checksums.setdefault(protocol, info)
         if not self.daq_events:
             self.daq_events = _daq_events(module)
+        if self.daq_processor is None:
+            self.daq_processor, self.daq_lists = _daq_processor(module)
         if not self.ccp_events:
             self.ccp_events = _ccp_events(module)
         if not self.ccp_lists:
@@ -2117,6 +2127,96 @@ def _daq_events(module: _Block) -> list[Event]:
     return found
 
 
+#: The words of an XCP DAQ block's fixed fields, as the numbers the slave would say.
+ID_FIELDS = {
+    "IDENTIFICATION_FIELD_TYPE_ABSOLUTE": 0,
+    "IDENTIFICATION_FIELD_TYPE_RELATIVE_BYTE": 1,
+    "IDENTIFICATION_FIELD_TYPE_RELATIVE_WORD": 2,
+    "IDENTIFICATION_FIELD_TYPE_RELATIVE_WORD_ALIGNED": 3,
+}
+ENTRY_GRANULARITIES = {
+    "GRANULARITY_ODT_ENTRY_SIZE_DAQ_BYTE": 1,
+    "GRANULARITY_ODT_ENTRY_SIZE_DAQ_WORD": 2,
+    "GRANULARITY_ODT_ENTRY_SIZE_DAQ_DWORD": 4,
+    "GRANULARITY_ODT_ENTRY_SIZE_DAQ_DLONG": 8,
+}
+TIMESTAMP_SIZES = {"NO_TIME_STAMP": 0, "SIZE_BYTE": 1, "SIZE_WORD": 2, "SIZE_DWORD": 4}
+TIMESTAMP_UNIT_WORDS = {
+    "UNIT_1NS": 0,
+    "UNIT_10NS": 1,
+    "UNIT_100NS": 2,
+    "UNIT_1US": 3,
+    "UNIT_10US": 4,
+    "UNIT_100US": 5,
+    "UNIT_1MS": 6,
+    "UNIT_10MS": 7,
+    "UNIT_100MS": 8,
+    "UNIT_1S": 9,
+    "UNIT_1PS": 10,
+    "UNIT_10PS": 11,
+    "UNIT_100PS": 12,
+}
+
+
+def _daq_processor(module: _Block) -> tuple[Processor | None, list[StaticList]]:
+    """An XCP DAQ block as the slave's own answers would have it: ``STATIC|DYNAMIC
+    max_daq max_event min_daq optimisation address_extension identification
+    granularity max_entry_size overload``, then its optional words, its
+    ``TIMESTAMP_SUPPORTED`` block, and a ``DAQ_LIST`` block for each list.
+    XCP on CAN's own, where it has one, since it is for this transport."""
+    on_can = [b for c in _all(module, "XCP_ON_CAN") for b in _all(c, "DAQ")]
+    for daq in on_can + _all(module, "DAQ"):
+        words = daq.fields()
+        if len(words) < 10 or words[0] not in ("STATIC", "DYNAMIC"):
+            continue
+        max_daq, max_events, min_daq, max_entry = (_integer(words[i]) for i in (1, 2, 3, 8))
+        if None in (max_daq, max_events, min_daq):
+            continue
+        processor = Processor(
+            dynamic=words[0] == "DYNAMIC",
+            max_daq=max_daq,
+            min_daq=min_daq,
+            max_events=max_events,
+            id_field=ID_FIELDS.get(str(words[6]), 0),
+            prescaler=daq.has("PRESCALER_SUPPORTED"),
+            max_entry_size=max_entry or 255,
+            entry_granularity=ENTRY_GRANULARITIES.get(str(words[7]), 1),
+            overload_msb=words[9] == "OVERLOAD_INDICATION_PID",
+        )
+        for stamp in daq.blocks("TIMESTAMP_SUPPORTED"):
+            fields = stamp.fields()
+            ticks = _integer(fields[0]) if fields else None
+            size = TIMESTAMP_SIZES.get(str(fields[1]), 0) if len(fields) > 1 else 0
+            unit = TIMESTAMP_UNIT_WORDS.get(str(fields[2])) if len(fields) > 2 else None
+            if size and unit is not None:
+                processor = replace(
+                    processor,
+                    timestamp_size=size,
+                    timestamp_tick=TIMESTAMP_UNITS[unit] * (ticks or 1),
+                    timestamp_fixed=stamp.has("TIMESTAMP_FIXED"),
+                )
+        lists = []
+        for block in daq.blocks("DAQ_LIST"):
+            fields = block.fields()
+            number = _integer(fields[0]) if fields else None
+            if number is None:
+                continue
+            most_odts, most_entries, fixed = (
+                block.after(word) for word in ("MAX_ODT", "MAX_ODT_ENTRIES", "EVENT_FIXED")
+            )
+            lists.append(
+                StaticList(
+                    number=number,
+                    max_odt=(_integer(most_odts[0]) or 0) if most_odts else 0,
+                    max_entries=(_integer(most_entries[0]) or 0) if most_entries else 0,
+                    fixed_event=_integer(fixed[0]) if fixed else None,
+                    predefined=bool(block.blocks("PREDEFINED")),
+                )
+            )
+        return processor, lists
+    return None, []
+
+
 #: CCP's time units, the CSE codes its RASTERs give a rate in: 3 is a millisecond.
 CSE_UNITS = {0: 1e-6, 1: 1e-5, 2: 1e-4, 3: 1e-3, 4: 1e-2, 5: 1e-1, 6: 1.0, 7: 10.0, 8: 60.0}
 
@@ -2183,12 +2283,19 @@ def _xcp_on_can(module: _Block) -> XcpOnCan | None:
         if command is None or response is None:
             continue
         rate = block.after("BAUDRATE")
+        daq_ids = []
+        for each in block.blocks("DAQ_LIST_CAN_ID") + block.blocks("EVENT_CAN_ID_LIST"):
+            words = each.fields()
+            for at, word in enumerate(words[:-1]):
+                if word == "FIXED" and (number := _integer(words[at + 1])) is not None:
+                    daq_ids.append((number & 0x1FFFFFFF, bool(number & 0x80000000)))
         return XcpOnCan(
             command_id=command & 0x1FFFFFFF,
             response_id=response & 0x1FFFFFFF,
             extended=bool((command | response) & 0x80000000),
             bitrate=_integer(rate[0]) if rate else None,
             padded=block.has("MAX_DLC_REQUIRED"),
+            daq_ids=tuple(dict.fromkeys(daq_ids)),
         )
     return None
 
