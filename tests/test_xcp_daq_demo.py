@@ -137,9 +137,10 @@ def test_a_dynamic_slave_refuses_an_entry_it_was_not_given(slave):
     engine.connect()
     engine.command(daq.CMD_FREE_DAQ)
     engine.command(daq.CMD_ALLOC_DAQ, bytes([0, 1, 0]))
-    engine.command(daq.CMD_ALLOC_ODT, bytes([0, 0, 0, 1]))
-    engine.command(daq.CMD_ALLOC_ODT_ENTRY, bytes([0, 0, 0, 0, 1]))
-    engine.command(daq.CMD_SET_DAQ_PTR, bytes([0, 0, 0, 0, 0]))
+    # List 1: list 0 is the slave's predefined one.
+    engine.command(daq.CMD_ALLOC_ODT, bytes([0, 1, 0, 1]))
+    engine.command(daq.CMD_ALLOC_ODT_ENTRY, bytes([0, 1, 0, 0, 1]))
+    engine.command(daq.CMD_SET_DAQ_PTR, bytes([0, 1, 0, 0, 0]))
     engine.command(daq.CMD_WRITE_DAQ, bytes([0xFF, 2, 0]) + struct.pack("<I", 0x1000))
     with pytest.raises(XcpError):
         engine.command(daq.CMD_WRITE_DAQ, bytes([0xFF, 2, 0]) + struct.pack("<I", 0x1002))

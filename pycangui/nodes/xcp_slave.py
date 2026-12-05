@@ -290,6 +290,12 @@ PART_NUMBER_TEXT = b"PCG-DEMO-0001"
 DAQ_DYNAMIC = True
 #: The most lists a master may make, on a dynamic slave.
 MAX_DAQ_DYNAMIC = 4
+#: A dynamic slave's own list, before the master's: list 0, predefined, which
+#: the master can neither make nor change, only start. Its one ODT carries
+#: the engine speed and the battery voltage, as resources/demo.a2l's
+#: PREDEFINED block says: what is in it is the A2L's to say, not the slave's.
+MIN_DAQ = 1
+PREDEFINED_ODTS = (((ENGINE_SPEED, 2), (BATTERY_MV, 2)),)
 #: A static slave's lists: its most ODTs, its most entries in one, and the
 #: event it is tied to (None for any).
 STATIC_LISTS = ((3, 7, None), (2, 7, 1))
@@ -429,7 +435,10 @@ def _free_daq(node) -> None:
     timestamps; whether it is selected and running; its first PID."""
     node.state.daq_pointer = None
     if node.state.daq_dynamic:
-        node.state.daq = {}
+        own = _empty_list(len(PREDEFINED_ODTS))
+        own["odts"] = [list(entries) for entries in PREDEFINED_ODTS]
+        own["predefined"] = True
+        node.state.daq = {0: own}
         node.state.daq_allocated = False
     else:
         node.state.daq = {
@@ -448,6 +457,7 @@ def _empty_list(odts: int, event: int | None = None) -> dict:
         "selected": False,
         "running": False,
         "first_pid": 0,
+        "predefined": False,
     }
 
 
@@ -672,11 +682,14 @@ def _daq(node, command: int, data: bytes) -> bytes:
         dynamic = node.state.daq_dynamic
         # Dynamic or not; prescalers; timestamps.
         properties = (0x01 if dynamic else 0x00) | 0x02 | 0x10
-        max_daq = MAX_DAQ_DYNAMIC if dynamic else len(STATIC_LISTS)
-        # MAX_DAQ, MAX_EVENT_CHANNEL, MIN_DAQ (none predefined), and the key
-        # byte: absolute ODT numbers, one byte of PID.
+        max_daq = MIN_DAQ + MAX_DAQ_DYNAMIC if dynamic else len(STATIC_LISTS)
+        # MAX_DAQ, MAX_EVENT_CHANNEL, MIN_DAQ (the predefined lists), and the
+        # key byte: absolute ODT numbers, one byte of PID.
+        first = MIN_DAQ if dynamic else 0
         return (
-            bytes([POSITIVE, properties]) + struct.pack("<HH", max_daq, len(EVENTS)) + bytes([0, 0])
+            bytes([POSITIVE, properties])
+            + struct.pack("<HH", max_daq, len(EVENTS))
+            + bytes([first, 0])
         )
 
     if command == GET_DAQ_RESOLUTION_INFO:
@@ -741,6 +754,11 @@ def _daq(node, command: int, data: bytes) -> bytes:
             return bytes([ERROR, ERR_CMD_UNKNOWN])
         return _allocate(node, command, data)
 
+    if command in (CLEAR_DAQ_LIST, SET_DAQ_PTR):
+        number = _word(data, 2)
+        if number in lists and lists[number]["predefined"]:
+            return bytes([ERROR, ERR_WRITE_PROTECTED])  # the slave's own, as it is
+
     if command == CLEAR_DAQ_LIST:
         number = _word(data, 2)
         if number not in lists:
@@ -802,13 +820,14 @@ def _allocate(node, command: int, data: bytes) -> bytes:
         return bytes([POSITIVE])
     if command == ALLOC_DAQ:
         count = _word(data, 2)
-        if lists or count > MAX_DAQ_DYNAMIC:
-            return bytes([ERROR, ERR_SEQUENCE if lists else ERR_OUT_OF_RANGE])
-        for number in range(count):
+        made = len(lists) > MIN_DAQ
+        if made or count > MAX_DAQ_DYNAMIC:
+            return bytes([ERROR, ERR_SEQUENCE if made else ERR_OUT_OF_RANGE])
+        for number in range(MIN_DAQ, MIN_DAQ + count):  # numbered after the predefined
             lists[number] = _empty_list(0)
         return bytes([POSITIVE])
     number = _word(data, 2)
-    if number not in lists:
+    if number not in lists or lists[number]["predefined"]:
         return bytes([ERROR, ERR_OUT_OF_RANGE])
     daq = lists[number]
     if command == ALLOC_ODT:

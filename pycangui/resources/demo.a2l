@@ -54,14 +54,26 @@ ASAP2_VERSION 1 60
     /* DAQ lists: dynamic, up to four, on two events -- name, short name,
        channel, DAQ, most lists on it, cycle, unit (6 is a millisecond),
        priority. The slave says the same when asked; a measurement's own
-       IF_DATA says which event it is measured on. */
-    /begin DAQ DYNAMIC 4 2 0 OPTIMISATION_TYPE_DEFAULT ADDRESS_EXTENSION_FREE
+       IF_DATA says which event it is measured on. List 0 is the slave's own,
+       predefined: lists 1 to 4 are the master's to make. */
+    /begin DAQ DYNAMIC 5 2 1 OPTIMISATION_TYPE_DEFAULT ADDRESS_EXTENSION_FREE
         IDENTIFICATION_FIELD_TYPE_ABSOLUTE GRANULARITY_ODT_ENTRY_SIZE_DAQ_BYTE 7
         NO_OVERLOAD_INDICATION
         /begin EVENT "10 ms" "10ms" 0 DAQ 255 10 6 0
         /end EVENT
         /begin EVENT "100 ms" "100ms" 1 DAQ 255 100 6 0
         /end EVENT
+        /* What the predefined list carries, which no command asks the slave:
+           ODT 0 holds EngineSpeed and BatteryVoltage -- entry, address,
+           address extension, size, and 0xFF for whole bytes, not one bit. */
+        /begin DAQ_LIST 0 DAQ_LIST_TYPE DAQ MAX_ODT 1 MAX_ODT_ENTRIES 2
+            /begin PREDEFINED
+                /begin ODT 0
+                    ODT_ENTRY 0 0x1000 0 2 0xFF
+                    ODT_ENTRY 1 0x1002 0 2 0xFF
+                /end ODT
+            /end PREDEFINED
+        /end DAQ_LIST
     /end DAQ
 /end IF_DATA
 

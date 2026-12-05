@@ -103,6 +103,8 @@ EXTENSION_DAQ = 3
 
 #: GET_DAQ_EVENT_INFO's MAX_DAQ_LIST for an event that takes any number of lists.
 ANY_LISTS = 0xFF
+#: An ODT entry's BIT_OFFSET when it is whole elements, not one bit of them.
+WHOLE = 0xFF
 
 #: GET_DAQ_RESOLUTION_INFO's TIMESTAMP_MODE bits 4 to 7: one tick's unit, in seconds.
 TIMESTAMP_UNITS = {
@@ -237,6 +239,9 @@ class StaticList:
     predefined: bool = False
     #: Whether it can be a DAQ list at all: some are for stimulation only.
     daq: bool = True
+    #: A predefined list's ODTs, each its entries, as the A2L's PREDEFINED
+    #: block gives them: sizes in elements. No command asks a slave for them.
+    odts: tuple[tuple[Entry, ...], ...] = ()
 
 
 def parse_list_info(number: int, data: bytes, big_endian: bool) -> StaticList:
@@ -315,6 +320,8 @@ class Entry:
     address: int
     size: int
     extension: int = 0
+    #: WHOLE, or the one bit of the element meant.
+    bit_offset: int = WHOLE
 
 
 @dataclass
@@ -334,6 +341,8 @@ class DaqList:
     timestamp: bool = False
     #: Sent every this many times its event happens.
     prescaler: int = 1
+    #: One of the slave's own, whose ODTs are neither made nor written.
+    predefined: bool = False
 
 
 @dataclass
@@ -427,6 +436,67 @@ def _fill(
     return odts
 
 
+def _carried(layout: list[Odt], item: Measured) -> tuple[int, int] | None:
+    """Where in a predefined list's ODTs a measurement already is: the ODT,
+    and its offset in the packet. Inside one entry of whole elements."""
+    for index, odt in enumerate(layout):
+        offset = 0
+        for entry in odt.entries:
+            if (
+                entry.bit_offset == WHOLE
+                and entry.extension == item.extension
+                and entry.address <= item.address
+                and item.address + item.size <= entry.address + entry.size
+            ):
+                return index, offset + item.address - entry.address
+            offset += entry.size
+    return None
+
+
+def _predefined(
+    measured: list[Measured],
+    processor: Processor,
+    static_lists: list[StaticList] | None,
+    predefined: list[StaticList] | None,
+    timestamp: bool,
+) -> tuple[list[DaqList], list[Measured]]:
+    """The slave's predefined lists that already carry measurements asked
+    for, each on the event of the first it carries, and what is left.
+
+    A list is used where the A2L says what is in it and the slave says it is
+    predefined: one of a dynamic slave's first MIN_DAQ, or a static list
+    GET_DAQ_LIST_INFO marks so. Its packets carry all it holds, and only what
+    was asked for is read out of them.
+    """
+    said = {s.number for s in static_lists or [] if s.predefined}
+    lists, left = [], list(measured)
+    for source in sorted(predefined or [], key=lambda s: s.number):
+        usable = source.number < processor.min_daq or source.number in said
+        if not (source.odts and source.daq and usable):
+            continue
+        g = processor.granularity
+        layout = [
+            Odt(entries=[replace(e, size=e.size * g) for e in entries]) for entries in source.odts
+        ]
+        for odt in layout:
+            odt.used = sum(e.size for e in odt.entries)
+        chosen: tuple[int, int] | None = None
+        for item in list(left):
+            if source.fixed_event is not None and item.event != source.fixed_event:
+                continue
+            where = _carried(layout, item)
+            which = (item.event, max(1, item.prescaler))
+            if where is None or chosen not in (None, which):
+                continue
+            chosen = which
+            index, offset = where
+            layout[index].slots.append((item.key, offset, item.size))
+            left.remove(item)
+        if chosen is not None:
+            lists.append(DaqList(source.number, chosen[0], layout, timestamp, chosen[1], True))
+    return lists, left
+
+
 def plan(
     measured: list[Measured],
     processor: Processor,
@@ -435,6 +505,7 @@ def plan(
     max_odt: int = LAST_DTO_PID + 1,
     max_entries: int = 255,
     events: list[Event] | None = None,
+    predefined: list[StaticList] | None = None,
 ) -> Plan:
     """Lay the measurements out in lists and ODTs, one list for each event
     and prescaler: the prescaler is the list's, so a measurement sent every
@@ -449,10 +520,14 @@ def plan(
     ``events`` says how many lists each event takes; an event not among them
     takes any number. A slave whose lists must each have one address
     extension has a list for each extension on an event too.
+
+    ``predefined`` are the A2L's lists with what is in the slave's own: a
+    measurement one of them already carries is measured with it first.
     """
     timestamp = processor.timestamp_size > 0
     max_odt = min(max_odt, processor.most_odts)
     refused: list[tuple[str, str]] = []
+    own, measured = _predefined(measured, processor, static_lists, predefined, timestamp)
     by_event: dict[tuple[int, int, int], list[Measured]] = {}
     per_list = processor.address_extension == EXTENSION_DAQ
     for item in measured:
@@ -460,6 +535,10 @@ def plan(
         by_event.setdefault(key, []).append(item)
     room = {e.channel: e.max_lists for e in events or [] if e.max_lists != ANY_LISTS}
     given = {}
+    for daq in own:  # the predefined lists count against their events' limits
+        if daq.event in room:
+            room[daq.event] -= 1
+            given[daq.event] = True
     for key in sorted(by_event):
         if room.get(key[0], 1) <= 0:
             why = (
@@ -473,7 +552,7 @@ def plan(
             room[key[0]] -= 1
             given[key[0]] = True
 
-    lists: list[DaqList] = []
+    lists: list[DaqList] = list(own)
     if processor.dynamic:
         number = processor.min_daq
         for key in sorted(by_event):

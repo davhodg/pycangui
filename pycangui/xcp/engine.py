@@ -1340,23 +1340,25 @@ class NativeCanEngine(XcpEngine):
         # Whatever was running stops first: a slave will not have lists
         # changed under it while it sends them.
         self.command(daq.CMD_START_STOP_SYNCH, bytes([daq.SYNCH_STOP_ALL]))
+        # A predefined list is the slave's, made and filled already.
+        made = [each for each in plan.lists if not each.predefined]
         if plan.dynamic:
             # In this order and no other: every ALLOC_ODT before any
             # ALLOC_ODT_ENTRY, as the standard has it.
             self.command(daq.CMD_FREE_DAQ)
-            if plan.lists:
-                self.command(daq.CMD_ALLOC_DAQ, bytes([0]) + word(len(plan.lists)))
-            for each in plan.lists:
+            if made:
+                self.command(daq.CMD_ALLOC_DAQ, bytes([0]) + word(len(made)))
+            for each in made:
                 count = bytes([len(each.odts)])
                 self.command(daq.CMD_ALLOC_ODT, bytes([0]) + word(each.number) + count)
-            for each in plan.lists:
+            for each in made:
                 for index, odt in enumerate(each.odts):
                     sizes = bytes([index, len(odt.entries)])
                     self.command(daq.CMD_ALLOC_ODT_ENTRY, bytes([0]) + word(each.number) + sizes)
         else:
-            for each in plan.lists:
+            for each in made:
                 self.command(daq.CMD_CLEAR_DAQ_LIST, bytes([0]) + word(each.number))
-        for each in plan.lists:
+        for each in made:
             for index, odt in enumerate(each.odts):
                 where = bytes([0]) + word(each.number) + bytes([index, 0])
                 self.command(daq.CMD_SET_DAQ_PTR, where)

@@ -226,8 +226,19 @@ as such an ECU insists. A CCP packet carries no
 timestamp, so its values are timed by when they arrive. A slave without
 START_STOP_ALL has its lists started and stopped one at a time.
 
-Not done: the slave's predefined lists, which are left alone, and
-stimulation (STIM).
+**Predefined lists** are the slave's own: made and filled before pycangui
+connects, and not to be changed. No command asks a slave what is in one, so
+it is the A2L that says, in the `PREDEFINED` block of the list's `DAQ_LIST`
+-- each ODT and the address, size and address extension of each entry. A
+measurement ticked that a predefined list already carries is measured with
+that list, which is started as it is, on the event of the first measurement it
+carries, unless the list is tied to an event of its own; whatever else the list
+sends is passed over. A list is used only where the slave says too that it is
+predefined: one of a dynamic slave's first lists, or a fixed list
+GET_DAQ_LIST_INFO marks so. The output says which predefined lists are in use.
+The demo XCP slave's list 0 is one, with EngineSpeed and BatteryVoltage in it.
+
+Not done: stimulation (STIM).
 
 ## Transfer: flashing, uploading and checksums
 

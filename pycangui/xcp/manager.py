@@ -1518,7 +1518,16 @@ class XcpManager(QObject):
         # How many lists each event takes: the slave's word first, since it
         # may say an event takes none just now.
         limits = list(self._slave_events) or self._a2l_events()
-        plan = daqs.plan(measured, processor, self.info.max_dto, static_lists=static, events=limits)
+        # What is in the slave's predefined lists is the A2L's XCP DAQ block to say.
+        own = self.a2l.daq_lists if self.a2l is not None and self.protocol == "XCP" else None
+        plan = daqs.plan(
+            measured,
+            processor,
+            self.info.max_dto,
+            static_lists=static,
+            events=limits,
+            predefined=own,
+        )
         params = {name: p for name, (p, _e, _n) in wanted.items()}
 
         def start() -> str:
@@ -1537,6 +1546,8 @@ class XcpManager(QObject):
                     self._signals.set_choices(f"XCP/{name}", params[name].choices)
             on = "; ".join(sorted({self._label(d.event, d.prescaler) for d in plan.lists}))
             said = f"DAQ: {len(self._daq_names)} measured by the ECU, on {on}"
+            if ready := [str(d.number) for d in plan.lists if d.predefined]:
+                said += f"; predefined list(s) {', '.join(ready)} used as they are"
             for name, why in plan.refused:
                 said += f"; {name} polled instead: {why}"
             return said

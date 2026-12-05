@@ -60,6 +60,7 @@ from pycangui.xcp.daq import (
     ANY_LISTS,
     EVENT_TIME_UNITS,
     TIMESTAMP_UNITS,
+    Entry,
     Event,
     Processor,
     StaticList,
@@ -2302,10 +2303,34 @@ def _daq_processor(module: _Block) -> tuple[Processor | None, list[StaticList]]:
                     fixed_event=_integer(fixed[0]) if fixed else None,
                     predefined=bool(block.blocks("PREDEFINED")),
                     daq=(block.after("DAQ_LIST_TYPE") or ["DAQ"])[0] != "STIM",
+                    odts=_predefined_odts(block),
                 )
             )
         return processor, lists
     return None, []
+
+
+def _predefined_odts(block: _Block) -> tuple[tuple[Entry, ...], ...]:
+    """A DAQ_LIST's ``PREDEFINED`` block: ``ODT number`` blocks, each with
+    ``ODT_ENTRY number address extension size bit_offset`` for every entry,
+    the size in elements. In the ODTs' order, and each one's entries in theirs."""
+    odts = []
+    for predefined in block.blocks("PREDEFINED"):
+        for odt in predefined.blocks("ODT"):
+            fields = odt.fields()
+            number = _integer(fields[0]) if fields else None
+            entries = []
+            for at, word in enumerate(fields):
+                if word != "ODT_ENTRY" or isinstance(word, _Text):
+                    continue
+                values = [_integer(w) for w in fields[at + 1 : at + 6]]
+                if len(values) < 5 or None in values:
+                    continue
+                index, address, extension, size, bit = values
+                entries.append((index, Entry(address, size, extension, bit)))
+            if number is not None:
+                odts.append((number, tuple(e for _i, e in sorted(entries, key=lambda p: p[0]))))
+    return tuple(entries for _n, entries in sorted(odts, key=lambda p: p[0]))
 
 
 #: CCP's time units, the CSE codes its RASTERs give a rate in: 3 is a millisecond.
