@@ -5,9 +5,18 @@
 # The setup deliberately is not quiet: it downloads a couple of hundred
 # megabytes, mostly Qt, and a silent several-minute pause looks like a hang.
 
+# The time now, in seconds. To the nanosecond where date can (GNU's %N); macOS's
+# date cannot, and prints the N itself rather than failing, so whole seconds.
+now() {
+    case $(date +%N) in
+        *N) date +%s ;;
+        *) date +%s.%N ;;
+    esac
+}
+
 # Stamped first, so --timing can say what this script cost before Python was
 # reached; the dependency check below is a Python start of its own.
-export PYCANGUI_LAUNCH_AT=$(date +%s.%N 2>/dev/null || date +%s)
+export PYCANGUI_LAUNCH_AT=$(now)
 
 # Say why and stop. Started from a file manager, the terminal window closes
 # as soon as this script does and takes the message with it, so it waits
@@ -199,7 +208,7 @@ fi
 
 # Stamped again, so --timing can tell this script's own work apart from
 # starting the interpreter: the two have different cures.
-export PYCANGUI_PYTHON_AT=$(date +%s.%N 2>/dev/null || date +%s)
+export PYCANGUI_PYTHON_AT=$(now)
 # Not exec: a pycangui that stops with an error -- a library missing, a
 # crash on the way up -- would close a file manager's terminal before the
 # message could be read. A normal exit just ends.
