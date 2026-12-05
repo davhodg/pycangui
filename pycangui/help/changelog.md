@@ -44,6 +44,7 @@ since the last version, and comes out in the next one.
 
 ### Fixed
 
+- The listener that takes files from a second pycangui could never be freed once it had taken some.
 - A gs_usb adapter could not be connected again in the same session on Windows: it is let go of when closed.
 - The demo XCP slave's ERR_ACCESS_DENIED has the standard's code, 0x24.
 - Seed and key DLLs are matched to pycangui by processor, not bits: on Windows on ARM an x64 DLL goes to an x64 Python, as an x86 one does to an x86 Python.

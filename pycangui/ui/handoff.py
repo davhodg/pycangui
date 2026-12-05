@@ -123,9 +123,16 @@ class Listener(QObject):
         # Each socket is the server's child and goes with it: not deleteLater
         # on disconnecting, which on Windows aborts the process when the
         # listener has gone first. A few bytes a double-click.
+        # A method rather than a lambda holding self, which would keep this
+        # listener alive for good through its own sockets.
         while (socket := self._server.nextPendingConnection()) is not None:
-            socket.readyRead.connect(lambda s=socket: self._read(s))
+            socket.readyRead.connect(self._ready)
             # What came before readyRead was connected will not announce itself.
+            self._read(socket)
+
+    def _ready(self) -> None:
+        socket = self.sender()
+        if isinstance(socket, QLocalSocket):
             self._read(socket)
 
     def _read(self, socket: QLocalSocket) -> None:

@@ -280,6 +280,53 @@ def test_files_that_come_before_the_window_wait_for_it(app, name):
         listener.close()
 
 
+#: A second pycangui that connects, and only then, a moment later, sends its
+#: files: they come by readyRead, after the connection has been taken.
+LATE = """
+import sys, time
+from PySide6.QtCore import QCoreApplication
+from PySide6.QtNetwork import QLocalSocket
+app = QCoreApplication([])
+socket = QLocalSocket()
+socket.connectToServer(sys.argv[1])
+assert socket.waitForConnected(10000)
+time.sleep(0.5)
+socket.write(b'["late.dcf"]\\n')
+socket.waitForBytesWritten(10000)
+sys.exit(0 if socket.waitForReadyRead(10000) and socket.readAll().data() == b"ok\\n" else 1)
+"""
+
+
+def test_files_sent_after_connecting_still_arrive(app, name):
+    listener = handoff.Listener(name)
+    got = []
+    listener.deliver(got.extend)
+    try:
+        second = subprocess.Popen([sys.executable, "-c", LATE, name])
+        while second.poll() is None:
+            app.processEvents()
+            time.sleep(0.01)
+        assert second.returncode == 0, "the open pycangui said it took them"
+        assert [f.name for f in got] == ["late.dcf"]
+    finally:
+        listener.close()
+
+
+def test_a_listener_that_took_files_can_still_be_freed(app, name):
+    """Its sockets must not keep it alive, holding the name and its memory."""
+    import gc
+    import weakref
+
+    listener = handoff.Listener(name)
+    assert hand_over_from_a_second_pycangui(app, [Path("a.dcf")], name)
+    app.processEvents()
+    listener.close()
+    gone = weakref.ref(listener)
+    del listener
+    gc.collect()
+    assert gone() is None
+
+
 def test_with_nobody_open_this_one_opens_them(name):
     assert not handoff.hand_over([Path("a.dcf")], name)
 
