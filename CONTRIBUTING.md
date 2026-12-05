@@ -98,7 +98,8 @@ the oldest on Linux, since bugs that only appear on the floor are real but rarel
 specific. `.github/workflows/macos.yml` runs the tests on macOS, Apple silicon and Intel, for a
 pull request, a release tag and a run by hand from the Actions tab, so ordinary pushes do not
 wait for two Macs. The installer is built only for a release -- push a `v*` tag, or start the
-workflow by hand.
+workflow by hand. `.github/workflows/windows-arm.yml` tries Windows on ARM for each release tag
+and by hand, on its own so that it does not hold a release up.
 
 ## Building the Windows installer
 

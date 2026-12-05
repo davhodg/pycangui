@@ -1,0 +1,51 @@
+name: Windows on ARM
+
+# Windows on ARM, apart from ci.yml: it is not one of the systems the README
+# lists, and PySide6, which calls its Windows ARM build a technical preview,
+# now and then hands a test a wrapper left over from a deleted Qt object, at
+# the same address as the new one (a QLocalSocket where a menu action should
+# be). A release is not held up for it, and its run, red or green, stays out of
+# the release's. Run for every release tag and by hand:
+#
+#   gh workflow run windows-arm.yml
+#
+# The steps mirror the test job in ci.yml, less the lint (the same on every
+# platform).
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test on windows-11-arm, Python 3.14
+    runs-on: windows-11-arm
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+          cache: pip
+
+      # Without the MDF reader: asammdf has no Windows ARM download, and the
+      # runner has no C compiler to build it with. Its tests skip.
+      - name: Install
+        run: python -m pip install --upgrade pip && python -m pip install -e ".[test]"
+
+      - name: Test
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m pytest -q -n auto tests
+
+      - name: Self test
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m pycangui --selftest
