@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 davhodg
-"""The standard seed and key DLL: bitness, calling it, and the fallback order.
+"""The standard seed and key DLL: its processor, calling it, and the fallback order.
 
-The bitness half is tested against real DLLs rather than fixtures, because
+The processor half is tested against real DLLs rather than fixtures, because
 that is the half that goes wrong and a fixture would only prove that the
-fixture was built as expected. Every 64-bit Windows carries a 32-bit
-kernel32 in SysWOW64 and a 64-bit one in System32, so both answers are
-available without shipping a binary.
+fixture was built as expected. Every 64-bit Windows carries an x86 kernel32
+in SysWOW64 and one of the machine's own in System32 -- x64, or ARM64 on
+Windows on ARM -- so two answers are available without shipping a binary.
 
 The calls themselves go to stand-in DLLs: Python functions wrapped as real
 C function pointers by ctypes, so the arguments, buffers, lengths and
@@ -28,22 +28,70 @@ import pytest
 from pycangui.core import seedkey
 
 WINDOWS = sys.platform == "win32"
-X64 = Path(r"C:\Windows\System32\kernel32.dll")
+NATIVE = Path(r"C:\Windows\System32\kernel32.dll")
 X86 = Path(r"C:\Windows\SysWOW64\kernel32.dll")
 
 needs_windows = pytest.mark.skipif(not WINDOWS, reason="a DLL is a Windows thing")
 
 
+def ours() -> Path:
+    """A system DLL built for this interpreter's processor. An x64 Python
+    emulated on Windows on ARM has none to hand."""
+    for dll in (NATIVE, X86):
+        if seedkey.machine(dll) == seedkey.host_arch():
+            return dll
+    pytest.skip("no system DLL built for this interpreter's processor")
+
+
+def theirs() -> Path:
+    """A system DLL built for another processor than this interpreter's."""
+    for dll in (X86, NATIVE):
+        if seedkey.machine(dll) != seedkey.host_arch():
+            return dll
+    pytest.skip("no system DLL built for another processor")
+
+
 # --- what a file is --------------------------------------------------------------------
 @needs_windows
-def test_it_reads_the_bitness_out_of_the_file():
+def test_it_reads_the_processor_out_of_the_file():
     """Read, not inferred from a failed load: Windows reports the wrong
     bitness as "not a valid Win32 application", which tells nobody what to
     do about it."""
     # System32 holds the machine's own: ARM64 on Windows on ARM.
     arm = platform.machine().upper() in ("ARM64", "AARCH64")
-    assert seedkey.machine(X64) == ("64-bit (ARM)" if arm else "64-bit")
-    assert seedkey.machine(X86) == "32-bit"
+    assert seedkey.machine(NATIVE) == (seedkey.ARM64 if arm else seedkey.X64)
+    assert seedkey.machine(X86) == seedkey.X86
+
+
+@pytest.mark.parametrize(
+    ("platform_name", "arch"),
+    [
+        ("win32", seedkey.X86),
+        ("win-amd64", seedkey.X64),
+        ("win-arm64", seedkey.ARM64),
+        ("linux-x86_64", seedkey.X64),
+        ("linux-aarch64", seedkey.ARM64),
+        ("macosx-11.0-arm64", seedkey.ARM64),
+        ("something-else", ""),
+    ],
+)
+def test_an_interpreters_platform_names_its_processor(platform_name, arch):
+    assert seedkey.arch_of_platform(platform_name) == arch
+
+
+def test_this_interpreters_processor_is_known():
+    assert seedkey.host_arch() in seedkey.LABELS
+
+
+def test_on_an_arm_machine_a_64_bit_dll_of_the_other_processor_needs_another_interpreter(
+    monkeypatch,
+):
+    """Bits alone would say an x64 DLL loads into ARM64 Python. It does not."""
+    monkeypatch.setattr(seedkey, "host_arch", lambda: seedkey.ARM64)
+    monkeypatch.setattr(seedkey, "machine", lambda _path: seedkey.X64)
+    assert seedkey.needs_another_python("any.dll")
+    monkeypatch.setattr(seedkey, "machine", lambda _path: seedkey.ARM64)
+    assert not seedkey.needs_another_python("any.dll")
 
 
 def test_something_that_is_not_a_dll_is_not_guessed_at(tmp_path):
@@ -61,11 +109,9 @@ def test_a_truncated_dll_does_not_throw(tmp_path):
 
 
 @needs_windows
-def test_only_the_other_bitness_needs_another_interpreter():
-    ours = X64 if seedkey.host_bits() == 64 else X86
-    theirs = X86 if seedkey.host_bits() == 64 else X64
-    assert not seedkey.needs_another_python(ours)
-    assert seedkey.needs_another_python(theirs)
+def test_only_another_processor_needs_another_interpreter():
+    assert not seedkey.needs_another_python(ours())
+    assert seedkey.needs_another_python(theirs())
 
 
 # --- refusing, with a reason ------------------------------------------------------------
@@ -75,13 +121,10 @@ def test_a_missing_file_says_so(tmp_path):
 
 
 @needs_windows
-def test_a_dll_of_the_wrong_bitness_says_which_way_round_it_is():
-    theirs = X86 if seedkey.host_bits() == 64 else X64
-    with pytest.raises(seedkey.SeedKeyError) as raised:
-        seedkey.compute_key(theirs, 1, b"\x01\x02")
-    said = str(raised.value)
-    assert "32-bit" in said and "64-bit" in said, said
-    assert "bitness" in said
+def test_a_dll_for_another_processor_is_refused_before_loading(monkeypatch):
+    monkeypatch.setattr(seedkey.ctypes, "CDLL", lambda *_a: pytest.fail("tried to load it"))
+    with pytest.raises(seedkey.SeedKeyError):
+        seedkey.compute_key(theirs(), 1, b"\x01\x02")
 
 
 @needs_windows
@@ -89,9 +132,8 @@ def test_a_dll_that_is_not_a_seed_and_key_dll_names_the_missing_export():
     """kernel32 loads perfectly well and exports none of this. The message
     names the function that was wanted rather than claiming a seed and key
     DLL must export both -- one of them is optional."""
-    ours = X64 if seedkey.host_bits() == 64 else X86
     with pytest.raises(seedkey.SeedKeyError) as raised:
-        seedkey.compute_key(ours, 1, b"")
+        seedkey.compute_key(ours(), 1, b"\x01")
     assert seedkey.COMPUTE in str(raised.value)
 
 
@@ -103,11 +145,11 @@ def test_the_privilege_names_are_xcps_resource_bits():
 
 # --- running it somewhere else -----------------------------------------------------------
 def test_an_interpreter_can_be_asked_what_it_is():
-    assert seedkey.bits_of(sys.executable) == seedkey.host_bits()
+    assert seedkey.arch_of(sys.executable) == seedkey.host_arch()
 
 
-def test_an_interpreter_that_is_not_one_is_zero_rather_than_a_crash(tmp_path):
-    assert seedkey.bits_of(tmp_path / "no-such-python.exe") == 0
+def test_an_interpreter_that_is_not_one_is_nothing_rather_than_a_crash(tmp_path):
+    assert seedkey.arch_of(tmp_path / "no-such-python.exe") == ""
 
 
 @needs_windows
@@ -120,7 +162,7 @@ def test_the_bridge_carries_the_answer_back(tmp_path):
     refusal that arrives intact is the same machinery as a key that does.
     """
     with pytest.raises(seedkey.SeedKeyError) as raised:
-        seedkey.compute_key_elsewhere(sys.executable, X64, 1, b"\x01\x02")
+        seedkey.compute_key_elsewhere(sys.executable, ours(), 1, b"\x01\x02")
     assert "XCP_ComputeKeyFromSeed" in str(raised.value)
 
 
@@ -148,29 +190,30 @@ def test_a_module_that_can_run_anywhere_imports_nothing_of_ours():
 
 # --- where it sits in the order ----------------------------------------------------------
 @needs_windows
-def test_a_dll_of_the_other_bitness_with_no_interpreter_for_it_is_refused(monkeypatch):
-    """Whatever this machine has installed: one with a Python of the other
-    bitness would find it and go on, which is not what is tested here."""
-    theirs = X86 if seedkey.host_bits() == 64 else X64
+def test_a_dll_for_another_processor_with_no_interpreter_for_it_is_refused(monkeypatch):
+    """Whatever this machine has installed: one with a Python for the DLL's
+    processor would find it and go on, which is not what is tested here."""
+    dll = theirs()
     looked_for = []
-    monkeypatch.setattr(seedkey, "find_python", lambda bits: looked_for.append(bits) or "")
+    monkeypatch.setattr(seedkey, "find_python", lambda arch: looked_for.append(arch) or "")
     monkeypatch.setattr(
         seedkey, "compute_key_elsewhere", lambda *a, **k: pytest.fail("went out of process")
     )
     with pytest.raises(seedkey.SeedKeyError):
-        seedkey.key_for(theirs, 1, b"\x01", other_python="")
-    assert looked_for == [32 if seedkey.host_bits() == 64 else 64], "the other bitness"
+        seedkey.key_for(dll, 1, b"\x01", other_python="")
+    assert looked_for == [seedkey.machine(dll)], "an interpreter for the DLL's processor"
 
 
 @pytest.fixture(scope="module")
 def other_python():
-    """A Python of the other bitness on this machine, found as pycangui finds
-    one. Most machines have none; a CI runner with one runs these for real."""
+    """A Python for the other DLL's processor on this machine, found as
+    pycangui finds one. Most machines have none; a CI runner with one runs
+    these for real."""
     if not WINDOWS:
         pytest.skip("a DLL is a Windows thing")
-    found = seedkey.find_python(32 if seedkey.host_bits() == 64 else 64)
+    found = seedkey.find_python(seedkey.machine(theirs()))
     if not found:
-        pytest.skip("no Python of the other bitness installed")
+        pytest.skip("no Python for the other processor installed")
     return found
 
 
@@ -178,9 +221,9 @@ def test_a_dll_of_the_other_bitness_loads_in_an_interpreter_of_that_bitness(othe
     """What cannot be done here can be done there, by the file that runs there."""
     import subprocess
 
-    theirs = X86 if seedkey.host_bits() == 64 else X64
+    dll = theirs()
     with pytest.raises(seedkey.SeedKeyError):
-        seedkey._open(theirs)
+        seedkey._open(dll)
     loads = (
         "import importlib.util, sys;"
         "spec = importlib.util.spec_from_file_location('seedkey', sys.argv[1]);"
@@ -188,7 +231,7 @@ def test_a_dll_of_the_other_bitness_loads_in_an_interpreter_of_that_bitness(othe
         "module._open(sys.argv[2])"
     )
     done = subprocess.run(
-        [other_python, "-c", loads, seedkey.__file__, str(theirs)],
+        [other_python, "-c", loads, seedkey.__file__, str(dll)],
         capture_output=True,
         timeout=20,
         check=False,
@@ -197,7 +240,7 @@ def test_a_dll_of_the_other_bitness_loads_in_an_interpreter_of_that_bitness(othe
 
 
 def test_a_dll_of_the_other_bitness_goes_to_the_interpreter_found_for_it(other_python, monkeypatch):
-    theirs = X86 if seedkey.host_bits() == 64 else X64
+    dll = theirs()
     went_to = []
     real = seedkey.compute_key_elsewhere
 
@@ -207,21 +250,21 @@ def test_a_dll_of_the_other_bitness_goes_to_the_interpreter_found_for_it(other_p
 
     monkeypatch.setattr(seedkey, "compute_key_elsewhere", spy)
     with pytest.raises(seedkey.SeedKeyError):  # kernel32 exports none of it
-        seedkey.key_for(theirs, 1, b"\x01")
+        seedkey.key_for(dll, 1, b"\x01")
     assert went_to == [other_python]
-    assert seedkey.bits_of(other_python) == (32 if seedkey.host_bits() == 64 else 64)
+    assert seedkey.arch_of(other_python) == seedkey.machine(dll)
 
 
 @needs_windows
 def test_a_dll_of_our_own_bitness_is_loaded_here(monkeypatch):
     """No subprocess where none is needed: it is a fifth of a second and a
     console window's worth of risk for nothing."""
-    ours = X64 if seedkey.host_bits() == 64 else X86
+    dll = ours()
     monkeypatch.setattr(
         seedkey, "compute_key_elsewhere", lambda *a, **k: pytest.fail("went out of process")
     )
     with pytest.raises(seedkey.SeedKeyError):  # kernel32 exports none of it
-        seedkey.key_for(ours, 1, b"\x01")
+        seedkey.key_for(dll, 1, b"\x01")
 
 
 # --- the hook first, then the DLL ---------------------------------------------------------
@@ -336,24 +379,29 @@ def test_xcp_with_no_hook_and_no_dll_says_both_ways_out(app, ctx):
 # --- the pane that chooses it --------------------------------------------------------------
 @needs_windows
 def test_the_dialog_says_a_matching_dll_loads_directly(app, ctx):
-    from pycangui.ui.seedkey_view import SeedKeyDialog
+    from pycangui.ui.seedkey_view import FITS, SeedKeyDialog
 
     dialog = SeedKeyDialog(ctx)
-    dialog.dll.setText(str(X64 if seedkey.host_bits() == 64 else X86))
-    assert "loads directly" in dialog.verdict.text()
+    dll = ours()
+    dialog.dll.setText(str(dll))
+    assert dialog.verdict.text() == FITS.format(kind=seedkey.label(seedkey.machine(dll)))
 
 
 @needs_windows
-def test_the_dialog_says_what_will_happen_to_a_32_bit_dll(app, ctx):
+def test_the_dialog_says_what_will_happen_to_a_dll_for_another_processor(app, ctx, monkeypatch):
     """Said where the DLL is chosen, not discovered while unlocking an ECU."""
-    from pycangui.ui.seedkey_view import SeedKeyDialog
+    from pycangui.ui.seedkey_view import NO_HELPER, OTHER_BITS, SeedKeyDialog
 
+    dll = theirs()
+    kind, host = seedkey.label(seedkey.machine(dll)), seedkey.label(seedkey.host_arch())
     dialog = SeedKeyDialog(ctx)
-    dialog.dll.setText(str(X86 if seedkey.host_bits() == 64 else X64))
-    said = dialog.verdict.text()
-    assert "cannot be loaded here" in said
-    # Either it found an interpreter, or it says how to get one.
-    assert "run in" in said or "Install one" in said, said
+    monkeypatch.setattr(seedkey, "find_python", lambda _arch: "")
+    dialog.dll.setText(str(dll))
+    assert dialog.verdict.text() == NO_HELPER.format(kind=kind, host=host)
+    monkeypatch.setattr(seedkey, "find_python", lambda _arch: "found.exe")
+    dialog.dll.setText("")
+    dialog.dll.setText(str(dll))
+    assert dialog.verdict.text() == OTHER_BITS.format(kind=kind, host=host, where="found.exe")
 
 
 @needs_windows
@@ -361,7 +409,7 @@ def test_naming_an_interpreter_changes_the_answer(app, ctx):
     from pycangui.ui.seedkey_view import SeedKeyDialog
 
     dialog = SeedKeyDialog(ctx)
-    dialog.dll.setText(str(X86 if seedkey.host_bits() == 64 else X64))
+    dialog.dll.setText(str(theirs()))
     dialog.python.setText(r"C:\somewhere\python.exe")
     assert "somewhere" in dialog.verdict.text()
 
@@ -415,17 +463,17 @@ def test_the_compute_function_is_the_one_that_matters():
 
 @needs_windows
 def test_a_dll_with_neither_function_exports_neither():
-    ours = X64 if seedkey.host_bits() == 64 else X86
-    assert seedkey.exports(ours) == set()
-    assert not seedkey.usable(ours)
+    dll = ours()
+    assert seedkey.exports(dll) == set()
+    assert not seedkey.usable(dll)
 
 
 @needs_windows
 def test_a_missing_export_says_which_one_rather_than_blaming_the_dll():
     """The old message claimed a seed and key DLL must export both."""
-    ours = X64 if seedkey.host_bits() == 64 else X86
+    dll = ours()
     with pytest.raises(seedkey.SeedKeyError) as raised:
-        seedkey.available_privileges(ours)
+        seedkey.available_privileges(dll)
     said = str(raised.value)
     assert seedkey.PRIVILEGES_OF in said
     assert "must export" not in said, "still says both are required"
@@ -437,7 +485,7 @@ def test_the_dialog_calls_a_dll_without_privileges_usable(app, ctx, monkeypatch)
     from pycangui.ui.seedkey_view import SeedKeyDialog
 
     dialog = SeedKeyDialog(ctx)
-    dialog.dll.setText(str(X64 if seedkey.host_bits() == 64 else X86))
+    dialog.dll.setText(str(ours()))
     monkeypatch.setattr(seedkey, "exports", lambda _p: {seedkey.COMPUTE})
     dialog._test()
     said = dialog.privileges.text()
@@ -452,7 +500,7 @@ def test_the_dialog_says_which_function_each_protocol_uses(app, ctx, monkeypatch
     from pycangui.ui.seedkey_view import SeedKeyDialog
 
     dialog = SeedKeyDialog(ctx)
-    dialog.dll.setText(str(X64 if seedkey.host_bits() == 64 else X86))
+    dialog.dll.setText(str(ours()))
     found = {seedkey.GENERATE_KEY_EX, seedkey.CCP_COMPUTE}
     monkeypatch.setattr(seedkey, "exports", lambda _p: found)
     dialog._test()
@@ -467,7 +515,7 @@ def test_the_dialog_says_which_protocol_a_dll_cannot_serve(app, ctx, monkeypatch
     from pycangui.ui.seedkey_view import SeedKeyDialog
 
     dialog = SeedKeyDialog(ctx)
-    dialog.dll.setText(str(X64 if seedkey.host_bits() == 64 else X86))
+    dialog.dll.setText(str(ours()))
     monkeypatch.setattr(seedkey, "exports", lambda _p: {seedkey.CCP_COMPUTE})
     dialog._test()
     said = dialog.privileges.text()
@@ -479,7 +527,7 @@ def test_the_dialog_still_asks_when_the_dll_will_say(app, ctx, monkeypatch):
     from pycangui.ui.seedkey_view import SeedKeyDialog
 
     dialog = SeedKeyDialog(ctx)
-    dialog.dll.setText(str(X64 if seedkey.host_bits() == 64 else X86))
+    dialog.dll.setText(str(ours()))
     monkeypatch.setattr(seedkey, "exports", lambda _p: {seedkey.COMPUTE, seedkey.PRIVILEGES_OF})
     monkeypatch.setattr(seedkey, "available_privileges", lambda _p: 0x11)
     dialog._test()
@@ -491,7 +539,7 @@ def test_a_dll_with_no_compute_is_called_out(app, ctx, monkeypatch):
     from pycangui.ui.seedkey_view import SeedKeyDialog
 
     dialog = SeedKeyDialog(ctx)
-    dialog.dll.setText(str(X64 if seedkey.host_bits() == 64 else X86))
+    dialog.dll.setText(str(ours()))
     monkeypatch.setattr(seedkey, "exports", lambda _p: {seedkey.PRIVILEGES_OF})
     dialog._test()
     assert "cannot answer a seed" in dialog.privileges.text()
@@ -652,8 +700,8 @@ def test_the_script_takes_the_protocol_too(capsys):
 
 # --- reading the export table instead of loading the DLL ----------------------------------
 @needs_windows
-@pytest.mark.parametrize("dll", [X64, X86])
-def test_the_exports_are_read_from_either_bitness(dll):
+@pytest.mark.parametrize("dll", [NATIVE, X86])
+def test_the_exports_are_read_whatever_the_processor(dll):
     """Without loading: 64-bit pycangui cannot load a 32-bit DLL, and that is
     the one somebody most wants to check."""
     names = seedkey.pe_exports(dll)
@@ -700,7 +748,7 @@ def test_a_dll_of_the_other_bitness_is_still_checked(app, ctx):
     from pycangui.ui.seedkey_view import SeedKeyDialog
 
     dialog = SeedKeyDialog(ctx)
-    dialog.dll.setText(str(X86 if seedkey.host_bits() == 64 else X64))
+    dialog.dll.setText(str(theirs()))
     dialog._test()
     said = dialog.privileges.text()
     assert "none of" in said and "loaded" not in said, said

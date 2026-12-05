@@ -49,8 +49,11 @@ always empty.
 32-bit DLL cannot be loaded into a 64-bit process -- there is no flag for
 it, the two cannot share an address space -- and these DLLs are generally
 built 32-bit, so the one somebody hands you usually cannot be loaded into
-64-bit pycangui. The way round it is to run the DLL in a 32-bit interpreter and
-pass the answer back, and the thing that has to run there is this file. It
+64-bit pycangui. Bits are not the whole of it: on Windows on ARM an ARM64
+process cannot load an x64 DLL either, though both are 64-bit. The way round
+it is to run the DLL in an interpreter built for the DLL's processor -- an
+x86 or x64 one runs emulated on an ARM machine -- and pass the answer back,
+and the thing that has to run there is this file. It
 is therefore runnable as a script by any Python, with no pycangui on its
 path:
 
@@ -66,6 +69,7 @@ import re
 import struct
 import subprocess
 import sys
+import sysconfig
 from pathlib import Path
 
 #: Room offered for the key. The DLL is told this and writes back what it
@@ -94,8 +98,27 @@ PRIVILEGES = {
     0x20: "DBG",
 }
 
+#: The processors a Windows DLL or interpreter can be built for.
+X86, X64, ARM64 = "x86", "x64", "ARM64"
 #: PE machine types, from the COFF header.
-_MACHINES = {0x014C: "32-bit", 0x8664: "64-bit", 0xAA64: "64-bit (ARM)"}
+_MACHINES = {0x014C: X86, 0x8664: X64, 0xAA64: ARM64}
+#: How each is said to somebody.
+LABELS = {X86: "32-bit x86", X64: "64-bit x64", ARM64: "64-bit ARM64"}
+#: ``sysconfig.get_platform()``, and failing that the machine's name, to
+#: the processor. Bits alone are not enough: on Windows on ARM an x64 and an
+#: ARM64 interpreter are both 64-bit and neither loads the other's DLLs.
+_PLATFORMS = {
+    "win32": X86,
+    "win-amd64": X64,
+    "win-arm64": ARM64,
+    "x86_64": X64,
+    "amd64": X64,
+    "aarch64": ARM64,
+    "arm64": ARM64,
+    "i386": X86,
+    "i686": X86,
+    "x86": X86,
+}
 
 
 class SeedKeyError(Exception):
@@ -103,7 +126,7 @@ class SeedKeyError(Exception):
 
 
 def machine(path: Path | str) -> str:
-    """ "32-bit", "64-bit" or "" for a file that is not a PE at all.
+    """X86, X64, ARM64, or "" for a file that is not a PE at all.
 
     Read rather than inferred from a failed load. Windows reports the wrong
     bitness as error 193, "not a valid Win32 application", which is true
@@ -124,8 +147,24 @@ def machine(path: Path | str) -> str:
     return _MACHINES.get(kind, "")
 
 
-def host_bits() -> int:
-    return struct.calcsize("P") * 8
+def label(arch: str) -> str:
+    """ "32-bit x86" and so on, for a message."""
+    return LABELS.get(arch, arch or "unknown")
+
+
+def arch_of_platform(platform: str) -> str:
+    """The processor a ``sysconfig.get_platform()`` names, or ""."""
+    platform = platform.strip().lower()
+    if platform in _PLATFORMS:
+        return _PLATFORMS[platform]
+    return _PLATFORMS.get(platform.rpartition("-")[2], "")
+
+
+def host_arch() -> str:
+    """The processor this interpreter was built for, which is what decides
+    the DLLs it can load: an x64 Python emulated on an ARM machine loads x64
+    DLLs and not ARM64 ones."""
+    return arch_of_platform(sysconfig.get_platform())
 
 
 def _open(path: Path | str):
@@ -140,10 +179,10 @@ def _open(path: Path | str):
     if not Path(path).is_file():
         raise SeedKeyError(f"No such file: {path}")
     kind = machine(path)
-    if kind and not kind.startswith(str(host_bits())):
+    if kind and kind != host_arch():
         raise SeedKeyError(
-            f"{Path(path).name} is a {kind} DLL and this is {host_bits()}-bit Python. "
-            "A DLL can only be loaded into a process of its own bitness."
+            f"{Path(path).name} is a {label(kind)} DLL and this is {label(host_arch())} "
+            "Python. A DLL can only be loaded into a process built for the same processor."
         )
     try:
         return ctypes.CDLL(str(path)), ctypes.WinDLL(str(path))
@@ -205,7 +244,7 @@ _DECORATED = re.compile(r"^_?([A-Za-z]\w*?)(@\d+)?$")
 def pe_exports(path: Path | str) -> list[str]:
     """Every name a DLL exports, read from its export table without loading it.
 
-    Read rather than loaded so that it works whatever the DLL's bitness: a
+    Read rather than loaded so that it works whatever the DLL's processor: a
     32-bit DLL cannot be loaded into 64-bit pycangui, and it is exactly the
     DLL somebody most wants to check. Empty for anything that is not a DLL
     with an export table.
@@ -284,7 +323,7 @@ def exports(path: Path | str) -> set[str]:
     """Which of the functions this module calls the DLL exports, by plain name.
 
     Read from the file rather than by loading it, so it answers for a DLL of
-    either bitness. None of them is required on its own: a DLL needs one that
+    any processor. None of them is required on its own: a DLL needs one that
     computes a key, and which one decides what each protocol can use.
     """
     if not Path(path).is_file():
@@ -448,9 +487,9 @@ PYTHON_KEY = "seed_key.python"
 
 
 def needs_another_python(path: Path | str) -> bool:
-    """Whether this DLL is the wrong bitness for the running process."""
+    """Whether this DLL is built for another processor than the running process."""
     kind = machine(path)
-    return bool(kind) and not kind.startswith(str(host_bits()))
+    return bool(kind) and kind != host_arch()
 
 
 def _quietly() -> dict:
@@ -472,17 +511,18 @@ def _ran(order: list[str], timeout: float) -> subprocess.CompletedProcess:
     )
 
 
-def bits_of(python: Path | str, timeout: float = 10.0) -> int:
-    """How many bits an interpreter is, by asking it. 0 if it would not run."""
+def arch_of(python: Path | str, timeout: float = 10.0) -> str:
+    """The processor an interpreter was built for, by asking it. "" if it
+    would not run."""
     try:
-        code = "import struct;print(struct.calcsize('P')*8)"
-        return int(_ran([str(python), "-c", code], timeout).stdout.strip())
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return 0
+        code = "import sysconfig;print(sysconfig.get_platform())"
+        return arch_of_platform(_ran([str(python), "-c", code], timeout).stdout)
+    except (OSError, subprocess.SubprocessError):
+        return ""
 
 
-def find_python(bits: int) -> str:
-    """An interpreter of that bitness on this machine, or "".
+def find_python(arch: str) -> str:
+    """An interpreter built for that processor on this machine, or "".
 
     Through the Windows ``py`` launcher, which is the only thing that knows
     what is installed. A 64-bit tool running a 32-bit DLL in a helper
@@ -501,7 +541,7 @@ def find_python(bits: int) -> str:
         where = rest.strip().lstrip("*").strip()
         if not where.lower().endswith("python.exe"):
             continue
-        if bits_of(where) == bits:
+        if arch_of(where) == arch:
             return where
     return ""
 
@@ -511,23 +551,23 @@ def key_for(
 ) -> bytes:
     """The key, from the DLL here or through an interpreter that can load it.
 
-    The bitness is read from the file rather than discovered by failing to
+    The processor is read from the file rather than discovered by failing to
     load it, so the choice is made before anything goes wrong and the
     message when there is no way through says which way it needed to go.
     """
     if not needs_another_python(path):
         return compute_key(path, privilege, seed, protocol)
-    wanted = 32 if machine(path).startswith("32") else 64
+    wanted = machine(path)
     if not other_python:
         other_python = find_python(wanted)
     if not other_python:
         raise SeedKeyError(
-            f"{Path(path).name} is a {machine(path)} DLL and pycangui is running "
-            f"{host_bits()}-bit Python, which cannot load it -- no process can "
-            "load a library of the other bitness. Install a "
-            f"{wanted}-bit Python and pycangui will find it and run the DLL "
+            f"{Path(path).name} is a {label(wanted)} DLL and pycangui is running "
+            f"{label(host_arch())} Python, which cannot load it -- no process can "
+            "load a library built for another processor. Install a "
+            f"{label(wanted)} Python and pycangui will find it and run the DLL "
             "there, name one in the XCP pane, or rebuild the DLL for "
-            f"{host_bits()}-bit."
+            f"{label(host_arch())}."
         )
     return compute_key_elsewhere(other_python, path, privilege, seed, protocol=protocol)
 
@@ -541,7 +581,7 @@ def compute_key_elsewhere(
     timeout: float = 20.0,
     protocol: str = XCP,
 ) -> bytes:
-    """Ask another interpreter to do it, for a DLL of the other bitness.
+    """Ask another interpreter to do it, for a DLL built for another processor.
 
     The other interpreter runs *this file*, by path, which is why nothing
     here may import pycangui: the 32-bit Python somebody has lying around

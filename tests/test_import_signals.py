@@ -299,10 +299,10 @@ def test_pip_builds_nothing_where_there_is_usually_no_compiler(
 ):
     """Reported: on Python 3.15 the reader's isal had no download, and pip
     tried to build it, which needs a C compiler Windows does not come with."""
-    from pycangui.ui import import_signals, pip_install
+    from pycangui.ui import pip_install
 
-    monkeypatch.setattr(import_signals.sys, "platform", platform)
-    command = pip_install.pip_command("asammdf", options=import_signals.downloads_only())
+    monkeypatch.setattr(pip_install.sys, "platform", platform)
+    command = pip_install.pip_command("asammdf", options=pip_install.downloads_only())
     assert (":all:" in command) == only_downloads
     assert command[-1] == "asammdf", "the options go before the package"
 

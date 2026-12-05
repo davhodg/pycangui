@@ -136,11 +136,16 @@ A package pycangui does not install can come with the plugin, or be named:
   pip at all, the Windows build included. Two plugins carrying different versions of one
   package cannot both be loaded -- one process holds one copy -- so the second is refused,
   naming both. One pycangui already has is not used from `lib`, and that is said.
+  Compiled code in `lib` -- an extension module, or a library one loads -- is built for
+  one system, one processor and, unless it is abi3, one Python version: a plugin whose
+  `lib` has some built for another is refused, saying what it is built for.
 - **In `REQUIRES`**, in pip's form: `REQUIRES = ["pyserial>=3.5"]`. A plugin whose
   `REQUIRES` is not met is listed, saying what it needs, rather than failing to import.
   Installing it, or *Install packages...* in *Plugins > Install and manage plugins...*, offers to fetch
-  them with pip. The Windows build has no pip, so there it says what is missing; a package
-  with compiled parts needs pycangui installed with pip.
+  them with pip. On Windows and macOS pip takes ready-made downloads only, as there is
+  usually no compiler to build one with, and a package with none for this Python and
+  processor is said to have none. The Windows build has no pip, so there it says what is
+  missing; a package with compiled parts needs pycangui installed with pip.
 
 A pycangui from before plugin API 3 ignores both.
 
@@ -152,6 +157,13 @@ C, a server for another tool -- can be a program in the plugin's folder that
 
 - It starts in the plugin's folder. On Windows `.exe` may be left off the name; a `.py`
   file runs with pycangui's Python, which the Windows build does not have.
+- A compiled program is built for one processor. A plugin made for several carries one of
+  each, named for it -- `bin/my_helper-x86_64` and `bin/my_helper-arm64`, with `.exe` on
+  Windows -- and `app.helper("bin/my_helper")` takes the one this computer runs, falling
+  back to the bare name. `amd64` and `x64`, and `aarch64`, are taken as well. Where there
+  is none for this processor, one the computer emulates will do: x86-64 on Windows on ARM,
+  and under Rosetta on an ARM Mac. One built for another machine is refused with
+  `ValueError`, saying what it is built for (API 4).
 - The first line it prints is the port it listens on, handed to `on_ready(port)`, so no
   port has to be agreed in advance. One that prints none within `timeout` seconds is
   stopped. With `port=False` it serves nothing, and `on_ready(None)` comes once it starts.
@@ -198,6 +210,7 @@ C, a server for another tool -- can be a program in the plugin's folder that
 | `add_console_name(name, obj)` | `obj` in the Python Console and in scripts as `name`; taken out when your plugin is unloaded, and refused if pycangui or another plugin has the name (API 3) |
 | `add_hooks(module, file)` | your own [hooks](hooks.md), as `hooks/<module>.py` in the workspace beside pycangui's: every function in `file` (in your plugin's folder) whose name does not start with `_` is one, taking `ctx` by keyword; call one with `hooks.call(module, name, ...)`. The copy is the user's to edit, kept up to date like pycangui's own, and left when your plugin is uninstalled (API 3) |
 | `helper(program, *args, port, on_ready, on_exit, timeout)` | run a program from your plugin's folder beside pycangui, as [above](#a-program-of-its-own); returns it, with `port`, `token`, `running`, `stop()` and `start()` (API 3) |
+| `program(name)` | the file in your plugin's folder to run for `name`, for a program you run yourself: picked as `helper` picks one, for this computer's processor; `FileNotFoundError` if there is none, `ValueError` if there are only ones for another machine (API 4) |
 | `log` / `warn` / `error` | say something in the Event Log, prefixed with your name |
 | `report_failures(title, failures, tried, parent)` | once a batch of writes or reads is over, each of `failures` -- `(what, why)` pairs -- in the Event Log and one dialog listing them, rather than a dialog for each or none; nothing for none (API 4) |
 | `ask(title, text, parent)` / `inform(title, text, parent)` | a yes-or-no question, `True` for Yes, and a message to dismiss, in pycangui's own boxes -- which put the title inside the box, where macOS shows it (API 4) |

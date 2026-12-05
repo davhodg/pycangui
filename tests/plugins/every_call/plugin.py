@@ -107,6 +107,7 @@ def register(app):
     app.add_hooks("every_call", "hooks.py")
     seen["hooked"] = app.hooks.call("every_call", "greeting", "Ada")
     seen["helper"] = app.helper("helper.py", on_ready=lambda port: note("ready", port))
+    seen["program"] = app.program("helper.py")
 
     # saying something
     app.log("loaded")

@@ -15,17 +15,24 @@ Two ways for a plugin to use a package pycangui does not install:
 A process holds one copy of a package, so two plugins carrying different
 versions of one in their ``lib/`` cannot both be loaded: the second is
 refused with both versions named, rather than silently getting the first's.
+
+Compiled code in a ``lib/`` -- an extension module, or a library one loads --
+is built for one system, one processor and, unless it says abi3, one Python
+version. One built for another is refused with what it is built for, before
+an ``ImportError`` that names a file which is plainly there.
 """
 
 from __future__ import annotations
 
 import importlib
+import importlib.machinery
 import importlib.util
 import re
 import sys
 from importlib import metadata
 from pathlib import Path
 
+from pycangui.core import binaries
 from pycangui.core.packages import Requirement
 
 #: The folder in a plugin whose packages it brings with it.
@@ -103,6 +110,44 @@ def contents(lib: Path) -> dict[str, str | None]:
     return {name: versions.get(name) for name in sorted(names)}
 
 
+#: Files in a lib/ that may be compiled code: extension modules and the
+#: libraries they load. A versioned Linux library ends ``.so.1``.
+_COMPILED = (".pyd", ".so", ".dll", ".dylib")
+
+
+def _compiled(path: Path) -> bool:
+    return path.suffix in _COMPILED or ".so." in path.name
+
+
+def unloadable(lib: Path) -> str:
+    """Why compiled code in a ``lib/`` cannot be loaded by this Python, or "".
+
+    The system and processor are read from each file's header. An extension
+    module's name also says which Python it is for -- ``_x.cp312-win_amd64.pyd``,
+    ``_x.cpython-313-x86_64-linux-gnu.so`` -- and Python imports only the
+    endings ``importlib.machinery.EXTENSION_SUFFIXES`` lists, so one for
+    another version is not found at all.
+    """
+    found = []
+    for path in sorted(lib.rglob("*")):
+        if not path.is_file() or not _compiled(path):
+            continue
+        if why := binaries.unfit(path):
+            found.append(why)
+            continue
+        if path.suffix in (".pyd", ".so"):
+            ending = path.name[len(path.name.split(".")[0]) :]
+            if ending not in importlib.machinery.EXTENSION_SUFFIXES:
+                found.append(
+                    f"{path.name} is built for another Python: this one imports "
+                    f"{', '.join(importlib.machinery.EXTENSION_SUFFIXES)}"
+                )
+    if not found:
+        return ""
+    more = f" (and {len(found) - 1} more)" if len(found) > 1 else ""
+    return f"its lib/ has compiled code this Python cannot load: {found[0]}{more}"
+
+
 class Libs:
     """Whose ``lib/`` provides which package, while their plugins are loaded."""
 
@@ -117,6 +162,8 @@ class Libs:
         lib = folder / LIB
         if not lib.is_dir():
             return None
+        if why := unloadable(lib):
+            return why
         provided = contents(lib)
         for name, version in provided.items():
             other = self._owner.get(name)

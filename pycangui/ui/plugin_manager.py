@@ -454,7 +454,14 @@ class PluginActions(QObject):
         )
         if answer != QMessageBox.Yes:
             return False
-        if not pip_install.install(where, self.ctx, list(record.missing), command):
+        if not pip_install.install(
+            where,
+            self.ctx,
+            list(record.missing),
+            command,
+            options=pip_install.downloads_only(),
+            explain=lambda said: pip_install.no_download(said, f"what {record.label} needs"),
+        ):
             return False
         self.ctx.events.information(f"Installed {needs} for plugin {record.label}")
         self.changed.emit(name)

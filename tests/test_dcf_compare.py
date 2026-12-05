@@ -158,7 +158,7 @@ def test_a_long_block_is_cut_short_on_screen_and_whole_when_copied():
     on_screen = compare.shown(block)
     assert len(on_screen) < 200 and "1,024" in on_screen, "short, and says how long"
     assert compare.shown(block, whole=True) == block.hex(" ").upper()
-    assert compare.shown(b"") == "01 02", "a short one is shown whole"
+    assert compare.shown(b"\x01\x02") == "01 02", "a short one is shown whole"
 
 
 # --- reading a file --------------------------------------------------------------------------

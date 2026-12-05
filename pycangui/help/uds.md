@@ -356,20 +356,24 @@ Naming the file in either pane names it for both.
 
 ### When the DLL is 32-bit
 
-It usually is. These DLLs are generally built 32-bit and handed out that way
-even to 64-bit tools, because **no process can load a library of the other
-bitness**. There is no flag for it and no setting: a 32-bit DLL and a 64-bit
-program cannot share an address space.
+It usually is. These DLLs are generally built 32-bit x86 and handed out that
+way even to 64-bit tools, because **no process can load a library built for
+another processor**. There is no flag for it and no setting: a 32-bit DLL and a
+64-bit program cannot share an address space. Bits are not the whole of it:
+on Windows on ARM, pycangui running as ARM64 cannot load an x64 DLL either,
+though both are 64-bit.
 
-What every tool does instead is run the DLL in a helper process of the right
-bitness and pass the key back. pycangui does the same: it reads the bitness out
-of the file, and where it does not match, runs the DLL through another Python
-interpreter -- found through the `py` launcher, or named in the dialog. The
-dialog says which of these will happen **when the DLL is chosen**, rather than
-leaving it to be discovered while somebody is trying to unlock an ECU.
+What every tool does instead is run the DLL in a helper process built for the
+DLL's processor and pass the key back. pycangui does the same: it reads the
+processor out of the file -- x86, x64 or ARM64 -- and where it does not match
+pycangui's own, runs the DLL through another Python interpreter built for it,
+found through the `py` launcher or named in the dialog. On Windows on ARM an
+x86 or x64 Python runs emulated, so an x86 or x64 DLL can be used there too.
+The dialog says which of these will happen **when the DLL is chosen**, rather
+than leaving it to be discovered while somebody is trying to unlock an ECU.
 
-If there is no interpreter of the right bitness on the machine, there are three
-ways out and the dialog names all three: install one, point pycangui at one, or
-rebuild the DLL. Rebuilding is the tidiest where the source is yours -- these
-projects generally carry a Win32 configuration only, so an x64 one needs
-adding.
+If there is no interpreter for the DLL's processor on the machine, there are
+three ways out and the dialog names all three: install one, point pycangui at
+one, or rebuild the DLL. Rebuilding is the tidiest where the source is yours --
+these projects generally carry a Win32 configuration only, so one for x64 or
+ARM64 needs adding.

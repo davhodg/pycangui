@@ -19,7 +19,7 @@ from PySide6.QtWidgets import QMessageBox
 from pycangui.core import plugin_package
 from pycangui.core.hooks import registry
 from pycangui.core.plugins import API_VERSION, Plugins
-from pycangui.ui import folders, plugin_manager
+from pycangui.ui import folders, pip_install, plugin_manager
 from pycangui.ui.main_window import MainWindow
 
 PANE = """
@@ -1222,6 +1222,25 @@ def test_what_a_plugin_needs_is_offered_with_pip_and_it_is_loaded_again(app, win
     assert reloaded == ["wanting"], "loaded again, now that it is there"
 
 
+def test_what_a_plugin_needs_is_installed_from_downloads_only(app, window, monkeypatch):
+    """Where there is usually no compiler, pip is not left to try building it,
+    and a missing download is said as one rather than in pip's words."""
+    write_plugin(window, "wanting", WANTING)
+    window._reload_plugins()
+    settle(app)
+    monkeypatch.setattr(plugin_manager.installation, "how_installed", lambda: "pip")
+    monkeypatch.setattr(plugin_manager.messages, "question", lambda *a, **k: QMessageBox.Yes)
+    asked = []
+    monkeypatch.setattr(
+        plugin_manager.pip_install, "install", lambda *a, **k: asked.append(k) or False
+    )
+    assert not window.plugin_actions.offer_packages("wanting", window)
+    (given,) = asked
+    assert list(given["options"]) == pip_install.downloads_only()
+    assert given["explain"](["ERROR: ResolutionImpossible"]) is not None
+    assert given["explain"](["ERROR: No matching distribution found"]) is None
+
+
 def test_the_build_with_no_pip_says_what_is_missing_instead(app, window, monkeypatch):
     write_plugin(window, "wanting", WANTING)
     window._reload_plugins()
@@ -1411,6 +1430,100 @@ def test_on_windows_the_exe_is_run_rather_than_the_linux_program_beside_it(tmp_p
     assert plugin_helper.command(tmp_path, "helper") == [str(tmp_path / "helper.exe")]
     monkeypatch.setattr(plugin_helper.sys, "platform", "linux")
     assert plugin_helper.command(tmp_path, "helper") == [str(tmp_path / "helper")]
+
+
+@pytest.fixture
+def arm_computer(monkeypatch):
+    """An ARM64 computer that emulates x86-64, as Windows on ARM and an ARM Mac do."""
+    from pycangui.core import binaries
+
+    monkeypatch.setattr(binaries, "host", lambda: binaries.ARM64)
+    monkeypatch.setattr(binaries, "emulated", lambda: frozenset({binaries.X64}))
+
+
+def built(path, arch):
+    """A file whose header says it is built for ``arch``, on this system."""
+    from test_binaries import BUILDERS
+
+    from pycangui.core import binaries
+
+    path.write_bytes(BUILDERS[binaries.host_system()](arch))
+    return path
+
+
+def test_the_program_named_for_this_processor_is_taken_before_the_bare_name(tmp_path):
+    from pycangui.core import binaries
+    from pycangui.ui import plugin_helper
+
+    built(tmp_path / "helper", binaries.host())
+    assert plugin_helper.find(tmp_path, "helper") == tmp_path / "helper"
+    spelling = plugin_helper.SPELLINGS[binaries.host()][0]
+    own = built(tmp_path / f"helper-{spelling}", binaries.host())
+    assert plugin_helper.find(tmp_path, "helper") == own
+
+
+@pytest.mark.parametrize("spelling", ["arm64", "aarch64"])
+def test_any_usual_spelling_of_the_processor_will_do(tmp_path, arm_computer, spelling):
+    from pycangui.core import binaries
+    from pycangui.ui import plugin_helper
+
+    own = built(tmp_path / f"helper-{spelling}", binaries.ARM64)
+    assert plugin_helper.find(tmp_path, "helper") == own
+
+
+def test_an_emulated_program_is_taken_where_there_is_nothing_native(tmp_path, arm_computer):
+    from pycangui.core import binaries
+    from pycangui.ui import plugin_helper
+
+    x64 = built(tmp_path / "helper-x86_64", binaries.X64)
+    assert plugin_helper.find(tmp_path, "helper") == x64
+    native = built(tmp_path / "helper-arm64", binaries.ARM64)
+    assert plugin_helper.find(tmp_path, "helper") == native
+
+
+def test_a_program_only_for_another_machine_is_refused_before_it_is_run(tmp_path, monkeypatch):
+    """x86-64 only, on an ARM Linux computer: it says so, rather than "exec format error"."""
+    from pycangui.core import binaries
+    from pycangui.ui import plugin_helper
+
+    monkeypatch.setattr(binaries, "host", lambda: binaries.ARM64)
+    monkeypatch.setattr(binaries, "emulated", lambda: frozenset())
+    built(tmp_path / "helper", binaries.X64)
+    built(tmp_path / "helper-x86_64", binaries.X64)
+    with pytest.raises(ValueError):
+        plugin_helper.find(tmp_path, "helper")
+    with pytest.raises(ValueError):
+        plugin_helper.command(tmp_path, "helper")
+    with pytest.raises(FileNotFoundError):
+        plugin_helper.find(tmp_path, "nothing_here")
+
+
+def test_a_plugin_is_handed_the_program_to_run_itself(app, window):
+    from pycangui.core import binaries
+    from pycangui.ui import plugin_helper
+
+    write_plugin(window, "runner", PROGRAM_PLUGIN)
+    window._reload_plugins()
+    settle(app)
+    record = window.plugins.loaded["runner"]
+    assert record.ok, record.error
+    folder = record.path.parent
+    (folder / "bin").mkdir()
+    spelling = plugin_helper.SPELLINGS[binaries.host()][0]
+    own = built(folder / "bin" / f"tool-{spelling}", binaries.host())
+    assert record.app.program("bin/tool") == own
+    with pytest.raises(FileNotFoundError):
+        record.app.program("bin/nothing")
+
+
+PROGRAM_PLUGIN = """
+NAME = "Runner"
+API_VERSION = 4
+
+
+def register(app):
+    pass
+"""
 
 
 def test_a_python_helper_is_refused_in_the_build_without_python(tmp_path, monkeypatch):

@@ -182,7 +182,7 @@ def test_trace_view_kind_column_and_filter(app, tmp_path, monkeypatch):
     # Standing in for the CANopen manager, which names these only for
     # nodes it knows are on the bus.
     view.classifiers.append(lambda f: {0x185: "TxPDO1 n5", 0x705: "Heartbeat n5"}.get(f.can_id))
-    view.on_frames([frame(0x185, b"", 0.0), frame(0x705, b"", 0.1), frame(0x123, b"", 0.2)])
+    view.on_frames([frame(0x185, b"\x01", 0.0), frame(0x705, b"\x05", 0.1), frame(0x123, b"", 0.2)])
     kinds = [view.model.index(r, 4).data() for r in range(3)]
     assert kinds == ["TxPDO1 n5", "Heartbeat n5", ""]
     assert view.table.model().rowCount() == 3
@@ -772,8 +772,8 @@ def test_slow_refresh_holds_rows_back_and_loses_none(app, tmp_path, monkeypatch)
     view.slow.setChecked(True)
     assert view._slow_timer.isActive()
 
-    view.on_frames([frame(0x100, b"", 0.0)])
-    view.on_frames([frame(0x200, b"", 0.01)])
+    view.on_frames([frame(0x100, b"\x01", 0.0)])
+    view.on_frames([frame(0x200, b"\x02", 0.01)])
     assert view.model.rowCount() == 0, "shown before the timer said so"
 
     view._slow_timer.timeout.emit()  # the quarter second passing
@@ -788,7 +788,7 @@ def test_unticking_slow_refresh_shows_what_is_held_at_once(app, tmp_path, monkey
     ctx = Context(log=print)
     view = TraceView(Hooks(ctx), ctx)
     view.slow.setChecked(True)
-    view.on_frames([frame(0x100, b"", 0.0)])
+    view.on_frames([frame(0x100, b"\x01", 0.0)])
     assert view.model.rowCount() == 0
 
     view.slow.setChecked(False)
@@ -803,7 +803,7 @@ def test_slow_refresh_does_not_undo_pause(app, tmp_path, monkeypatch):
     view = TraceView(Hooks(ctx), ctx)
     view.slow.setChecked(True)
     view.pause.setChecked(True)
-    view.on_frames([frame(0x100, b"", 0.0)])
+    view.on_frames([frame(0x100, b"\x01", 0.0)])
 
     view._slow_timer.timeout.emit()
     assert view.model.rowCount() == 0, "the timer let a paused view repaint"

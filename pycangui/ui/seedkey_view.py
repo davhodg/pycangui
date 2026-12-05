@@ -6,10 +6,11 @@ One dialog for both panes, because it is one file: an ECU ships one unlock
 algorithm and UDS SecurityAccess and XCP unlocking are the same question
 asked twice.
 
-Most of this pane is about bitness, which is the thing that actually goes
-wrong. These DLLs are generally built 32-bit, while pycangui runs 64-bit --
-and no process can load a library of the other bitness, so the answer is to
-run the DLL somewhere that can and pass the key back. That is what every
+Most of this pane is about which processor the DLL is built for, which is
+the thing that actually goes wrong. These DLLs are generally built 32-bit
+x86, while pycangui runs 64-bit x64 or ARM64 -- and no process can load a
+library built for another processor, so the answer is to run the DLL
+somewhere that can and pass the key back. That is what every
 measurement tool does. Said here, on the pane where the DLL is chosen,
 rather than discovered at the moment somebody is trying to unlock an ECU.
 """
@@ -51,21 +52,21 @@ DLL_TIP = (
     "Check the DLL says which each will use."
 )
 PYTHON_TIP = (
-    "A python.exe of the DLL's bitness, used to run the DLL when it\n"
+    "A python.exe built for the DLL's processor, used to run the DLL when it\n"
     "cannot be loaded here. Left empty, pycangui looks for one itself\n"
     "through the py launcher, and only complains if there is none."
 )
 NOTHING = "No DLL chosen. UDS and XCP unlocking will use their hooks alone."
 OTHER_BITS = (
-    "This DLL is {kind} and pycangui is {host}-bit, so it cannot be loaded "
+    "This DLL is {kind} and pycangui is {host}, so it cannot be loaded "
     "here. It will be run in {where} instead."
 )
 NO_HELPER = (
-    "This DLL is {kind} and pycangui is {host}-bit, so it cannot be loaded "
-    "here, and no {wanted}-bit Python was found to run it in. Install one "
-    "and pycangui will find it, name one below, or rebuild the DLL as "
-    "{host}-bit -- these are generally built Win32 only, so the project "
-    "needs an x64 configuration adding."
+    "This DLL is {kind} and pycangui is {host}, so it cannot be loaded "
+    "here, and no {kind} Python was found to run it in. Install one "
+    "and pycangui will find it, name one below, or rebuild the DLL for "
+    "{host} -- these are generally built Win32 only, so the project "
+    "needs a configuration adding for it."
 )
 FITS = "This DLL is {kind}, the same as pycangui, so it loads directly."
 NOT_A_DLL = "This file does not look like a Windows DLL."
@@ -170,14 +171,13 @@ class SeedKeyDialog(QDialog):
         kind = seedkey.machine(path)
         if not kind:
             return NOT_A_DLL
-        host = seedkey.host_bits()
+        host = seedkey.label(seedkey.host_arch())
         if not seedkey.needs_another_python(path):
-            return FITS.format(kind=kind)
-        wanted = 32 if kind.startswith("32") else 64
-        where = self.python.text().strip() or seedkey.find_python(wanted)
+            return FITS.format(kind=seedkey.label(kind))
+        where = self.python.text().strip() or seedkey.find_python(kind)
         if where:
-            return OTHER_BITS.format(kind=kind, host=host, where=where)
-        return NO_HELPER.format(kind=kind, host=host, wanted=wanted)
+            return OTHER_BITS.format(kind=seedkey.label(kind), host=host, where=where)
+        return NO_HELPER.format(kind=seedkey.label(kind), host=host)
 
     def _look(self) -> None:
         self.verdict.setText(self.verdict_text())
@@ -189,8 +189,8 @@ class SeedKeyDialog(QDialog):
         the DLL will unlock, if it will say and can be asked from here.
 
         The functions are read from the file's export table, so this answers
-        for a DLL of either bitness. Asking what it will unlock means calling
-        it, which only a DLL of pycangui's own bitness allows.
+        for a DLL built for any processor. Asking what it will unlock means
+        calling it, which only a DLL built for pycangui's own allows.
         """
         path = self.dll.text().strip()
         if not path:

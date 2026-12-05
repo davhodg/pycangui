@@ -131,6 +131,7 @@ def test_each_call_does_what_it_says(app, window):
     assert (window.ctx.hooks_dir / "every_call.py").exists()
     assert settle(app, lambda: seen["ready"] == 4712)
     assert seen["helper"].running
+    assert seen["program"].name == "helper.py" and seen["program"].is_file()
 
     assert all(thing is not None for thing in seen["live"])
 

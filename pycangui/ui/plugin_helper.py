@@ -22,6 +22,16 @@ own crash. A plugin ships the program in its folder and pycangui runs it:
 
 Qt's QProcess does the work, so its output arrives on the GUI thread with
 nothing to poll and nothing for the plugin to lock.
+
+A compiled program is built for one system and one processor. A plugin made
+for several carries one of each, named for the processor --
+``bin/helper-x86_64`` and ``bin/helper-arm64``, ``.exe`` added on Windows --
+and pycangui takes the one this computer runs, falling back to the bare name
+(plugin API 4). The file's header is read before it is run, so one built for
+another machine is refused saying so, rather than failing with "exec format
+error" or "not a valid Win32 application". A program this computer emulates
+will do where there is nothing native: x86-64 on Windows on ARM, and under
+Rosetta on an ARM Mac.
 """
 
 from __future__ import annotations
@@ -34,7 +44,8 @@ from pathlib import Path
 from PySide6.QtCore import QProcess, QTimer
 from PySide6.QtWidgets import QMessageBox
 
-from pycangui.core import installation
+from pycangui.core import binaries, installation
+from pycangui.core.binaries import ARM64, X64, X86
 from pycangui.ui import messages
 
 #: How long a helper has to print its port before it is taken as broken.
@@ -47,21 +58,68 @@ TOKEN_BYTES = 16
 RESTART = "{plugin}'s helper {program} stopped (exit code {code}).\n\nStart it again?"
 
 
-def command(folder: Path, program: str | Path, args: Sequence[str] = ()) -> list[str]:
-    """What to run for ``program``, relative to the plugin's ``folder``.
+#: How a program's name may say its processor, the first being the one to use.
+#: What compilers and package managers call them differs, so all are taken.
+SPELLINGS = {
+    X64: ("x86_64", "amd64", "x64"),
+    ARM64: ("arm64", "aarch64"),
+    X86: ("x86", "i686"),
+}
+#: Of the processors this computer emulates, the one to prefer first.
+_EMULATED_ORDER = (X64, X86)
 
-    A ``.py`` file runs with this Python; the Windows build has none to offer,
-    so there it is refused. On Windows ``.exe`` may be left off the name, and
-    is preferred when it is there: a plugin made for every system carries the
-    Linux program beside it, under the bare name, which Windows cannot run.
+
+def candidates(path: Path) -> list[Path]:
+    """The files that may be ``path`` on this computer, best first: named for
+    the processor it runs, then for one it emulates, then the bare name. On
+    Windows each is tried with ``.exe`` before without."""
+    names = []
+    if path.suffix in ("", ".exe"):
+        stem = path.name[: -len(path.suffix)] if path.suffix else path.name
+        emulated = [arch for arch in _EMULATED_ORDER if arch in binaries.emulated()]
+        for arch in [binaries.host(), *emulated]:
+            names += [f"{stem}-{spelling}{path.suffix}" for spelling in SPELLINGS.get(arch, ())]
+    names.append(path.name)
+    found = []
+    for name in names:
+        if sys.platform == "win32" and not Path(name).suffix:
+            found.append(path.with_name(f"{name}.exe"))
+        found.append(path.with_name(name))
+    return found
+
+
+def find(folder: Path, program: str | Path) -> Path:
+    """The file to run for ``program``, relative to the plugin's ``folder``:
+    the one built for this computer, of those :func:`candidates` names.
+
+    FileNotFoundError if there is none at all; ValueError, saying what it is
+    built for, if there are only ones for another machine.
     """
     path = Path(program)
     if not path.is_absolute():
         path = folder / path
-    if sys.platform == "win32" and not path.suffix and path.with_suffix(".exe").is_file():
-        path = path.with_suffix(".exe")
-    if not path.is_file():
-        raise FileNotFoundError(f"no helper program {path}")
+    refused = ""
+    for candidate in candidates(path):
+        if not candidate.is_file():
+            continue
+        if not (why := binaries.unfit(candidate, program=True)):
+            return candidate
+        refused = refused or why
+    if refused:
+        raise ValueError(refused)
+    raise FileNotFoundError(f"no helper program {path}")
+
+
+def command(folder: Path, program: str | Path, args: Sequence[str] = ()) -> list[str]:
+    """What to run for ``program``, relative to the plugin's ``folder``.
+
+    A ``.py`` file runs with this Python; the Windows build has none to offer,
+    so there it is refused. Otherwise it is the program :func:`find` picks:
+    on Windows ``.exe`` may be left off the name, and is preferred when it is
+    there, as a plugin made for every system carries the Linux program beside
+    it, under the bare name, which Windows cannot run.
+    """
+    path = find(folder, program)
     if path.suffix == ".py":
         if installation.how_installed() == installation.FROZEN:
             raise ValueError(

@@ -508,7 +508,10 @@ class PluginApp:
 
         ``program`` is relative to the plugin's folder (``.exe`` may be left
         off on Windows); a ``.py`` file runs with pycangui's Python, which the
-        Windows build does not have. With ``port`` (the default), the first
+        Windows build does not have. Since API 4 one named for this computer's
+        processor -- ``bin/helper-arm64`` beside ``bin/helper-x86_64`` -- is
+        taken before the bare name, and one built for another machine is
+        refused with ValueError, saying what it is built for. With ``port`` (the default), the first
         line it prints must be the port it listens on: ``on_ready(port)`` is
         called with it, and a helper that prints none within ``timeout``
         seconds is stopped. Without, ``on_ready(None)`` is called once it has
@@ -542,6 +545,20 @@ class PluginApp:
         self._helpers.append(made)
         made.start()
         return made
+
+    def program(self, name: str | Path) -> Path:
+        """The file in the plugin's folder to run for ``name``, for a plugin
+        that runs a program itself rather than through ``helper``: the one
+        built for this computer, picked as ``helper`` picks it --
+        ``bin/tool-arm64`` before ``bin/tool-x86_64`` on an ARM computer,
+        ``.exe`` added on Windows, the bare name last. FileNotFoundError if
+        there is none, ValueError saying what it is built for if there are
+        only ones for another machine. API 4.
+        """
+        from pycangui.ui import plugin_helper
+
+        folder = Path(self.window.plugins.loaded[self.plugin].path).parent
+        return plugin_helper.find(folder, name)
 
     def _stop_helpers(self) -> None:
         for helper in self._helpers:

@@ -12,6 +12,7 @@ since the last version, and comes out in the next one.
 ### Added
 
 - Plugin API 4: failures listed in one dialog once a batch is over, pycangui's message boxes and file dialogs, a plugin's own pane by name, and being told the bus went.
+- Plugin API 4: a helper program named for each processor, the one this computer runs taken, and `app.program(name)` to find one; one built for another machine is refused, saying so.
 - DAQ lists, for XCP (dynamic or static) and CCP: a measurement's *Rate* is polled or one of the ECU's events, or every so many times it happens, and the ECU sends it, with its own timestamps over XCP. Both demo slaves have them.
 - A2L structures (`TYPEDEF` and `INSTANCE`, from A2L 1.7): each part listed and read as a measurement, characteristic or axis of its own.
 - A graph below each curve, map and axis table in the XCP pane, drawn from its values as they are read and written.
@@ -37,10 +38,14 @@ since the last version, and comes out in the next one.
 - Python 3.15 needs PySide6 6.12.1, which fixes adapter detection there; pycangui's own workaround for 6.12.0 is gone.
 - CI: each release is also tested on Linux and Windows on ARM; Windows with Python 3.15 runs for releases only.
 - *Plugins > Install and manage plugins...* comes first, the plugin lists being where most plugins come from, and stays open beside the window; installing from a zip is *Install from file...*.
+- Packages a plugin's `REQUIRES` names are installed from ready-made downloads only on Windows and macOS, and one with none for this Python and processor is said so.
 
 ### Fixed
 
 - The demo XCP slave's ERR_ACCESS_DENIED has the standard's code, 0x24.
+- Seed and key DLLs are matched to pycangui by processor, not bits: on Windows on ARM an x64 DLL goes to an x64 Python, as an x86 one does to an x86 Python.
+- A plugin whose `lib` has compiled code for another system, processor or Python version is refused, saying what it is built for.
+- With no MDF reader download for this computer, the message names the Python version and the processor.
 - XCP: an event from the slave during a command no longer fails it, but is logged; DAQ packets flagged after an overload are read, DAQ entries on word- and dword-addressed slaves are the right size, an event's period is read whatever its unit byte's high bits, and ERR_RESOURCE_TEMPORARY_NOT_ACCESSIBLE is asked again.
 - XCP DAQ keeps to the slave's address-extension rule, entry alignment, STIM-only lists and each event's list limit.
 - XCP: a session the slave ends leaves pycangui disconnected, lost DAQ cycles are told, a checksum the slave refuses as too big is summed in blocks it takes, and a compressed GET_ID is not read as a name.
