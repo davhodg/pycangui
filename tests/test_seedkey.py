@@ -18,6 +18,7 @@ shipping somebody's algorithm.
 from __future__ import annotations
 
 import ctypes
+import platform
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -39,7 +40,9 @@ def test_it_reads_the_bitness_out_of_the_file():
     """Read, not inferred from a failed load: Windows reports the wrong
     bitness as "not a valid Win32 application", which tells nobody what to
     do about it."""
-    assert seedkey.machine(X64) == "64-bit"
+    # System32 holds the machine's own: ARM64 on Windows on ARM.
+    arm = platform.machine().upper() in ("ARM64", "AARCH64")
+    assert seedkey.machine(X64) == ("64-bit (ARM)" if arm else "64-bit")
     assert seedkey.machine(X86) == "32-bit"
 
 
