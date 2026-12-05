@@ -69,9 +69,11 @@ class BlockBus:
     def __init__(self, slave: BlockSlave, engine) -> None:
         self.slave, self.engine = slave, engine
         self.times: list[float] = []
+        self.ids: list[int] = []
 
-    def send(self, can_id, data, extended=False) -> None:
+    def send(self, can_id, data, extended=False, fd=False, brs=False) -> None:
         self.times.append(time.perf_counter())
+        self.ids.append(can_id)
         self.slave.sent.append(bytes(data))
         answer = self.slave.answer(bytes(data))
         for packet in answer if isinstance(answer, list) else [answer] if answer else []:
@@ -188,3 +190,17 @@ def test_programming_uses_the_block_mode_program_start_gives():
     assert bytes(slave.memory[0x800:0x864]) == image
     assert sent(slave, PROGRAM_NEXT)
     assert struct.unpack("<B", sent(slave, PROGRAM)[0][1:2])[0] == 24, "a block of four packets"
+
+
+def test_a_slave_that_wants_rising_identifiers_has_each_packet_of_a_block_one_on():
+    slave = BlockSlave(max_bs=8)
+    engine = connected(slave)
+    engine.incremental = True
+    engine._bus.ids.clear()
+    slave.sent.clear()
+    engine.write(0x400, bytes(range(20)))
+    assert bytes(slave.memory[0x400:0x414]) == bytes(range(20))
+    first = slave.sent.index(next(f for f in slave.sent if f[0] == DOWNLOAD))
+    pairs = zip(slave.sent[first:], engine._bus.ids[first:], strict=True)
+    block = [can_id for frame, can_id in pairs if frame[0] in (DOWNLOAD, DOWNLOAD_NEXT)]
+    assert block == [0x7A0 + n for n in range(len(block))] and len(block) > 1

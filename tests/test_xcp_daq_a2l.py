@@ -85,3 +85,17 @@ def test_an_a2l_without_a_daq_block_says_nothing():
 def test_the_fixed_identifiers_of_lists_and_events_are_listened_for():
     ids = A2l.parse(DAQ_BLOCK).xcp_on_can.daq_ids
     assert set(ids) == {(0x7C0, False), (0x7C1, False), (0x1234, True)}, "VARIABLE gives none"
+
+
+def test_the_daq_blocks_limits_on_extensions_events_and_lists_are_read():
+    text = DAQ_BLOCK.replace("ADDRESS_EXTENSION_FREE", "ADDRESS_EXTENSION_ODT").replace(
+        "DAQ_LIST 1 DAQ_LIST_TYPE DAQ", "DAQ_LIST 1 DAQ_LIST_TYPE STIM"
+    )
+    text = text.replace(
+        "  /end DAQ\n",
+        '      /begin EVENT "10 ms" "10ms" 0 DAQ 1 10 6 0\n      /end EVENT\n  /end DAQ\n',
+    )
+    a2l = A2l.parse(text)
+    assert a2l.daq_processor.address_extension == daq.EXTENSION_ODT
+    assert [e.daq for e in a2l.daq_lists] == [True, False, True]
+    assert a2l.daq_events[0].max_lists == 1

@@ -541,11 +541,26 @@ class BusManager(QObject):
 
         bus.send = send
 
-    def send(self, can_id: int, data: bytes, *, extended: bool = False, fd: bool = False) -> None:
+    def send(
+        self,
+        can_id: int,
+        data: bytes,
+        *,
+        extended: bool = False,
+        fd: bool = False,
+        brs: bool = False,
+    ) -> None:
+        """One frame; on CAN FD with ``brs``, its data at the faster rate."""
         if self.bus is None:
             self.error.emit("Not connected")
             return
-        msg = can.Message(arbitration_id=can_id, data=data, is_extended_id=extended, is_fd=fd)
+        msg = can.Message(
+            arbitration_id=can_id,
+            data=data,
+            is_extended_id=extended,
+            is_fd=fd,
+            bitrate_switch=fd and brs,
+        )
         try:
             self.bus.send(msg)
         except can.CanError as exc:

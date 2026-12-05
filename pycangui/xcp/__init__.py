@@ -116,6 +116,7 @@ EVENT_CODES = {
 ERR_CMD_SYNCH = 0x00
 ERR_CMD_BUSY = 0x10
 ERR_CMD_UNKNOWN = 0x20
+ERR_OUT_OF_RANGE = 0x22
 #: The slave cannot reach what was asked for just now, and is asked again
 #: later, as for ERR_CMD_BUSY.
 ERR_RESOURCE_TEMPORARY_NOT_ACCESSIBLE = 0x33

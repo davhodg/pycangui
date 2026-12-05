@@ -88,9 +88,21 @@ SYNCH_STOP_ALL = 0
 SYNCH_START_SELECTED = 1
 SYNCH_STOP_SELECTED = 2
 
-#: GET_DAQ_LIST_INFO's properties.
+#: GET_DAQ_LIST_INFO's properties: and which way a list may go, DAQ (slave to
+#: master) or STIM.
 LIST_PREDEFINED = 0x01
 LIST_EVENT_FIXED = 0x02
+LIST_DAQ = 0x04
+LIST_STIM = 0x08
+
+#: DAQ_KEY_BYTE bits 4 and 5: whether every entry of an ODT, or of a list,
+#: must have the same address extension.
+EXTENSION_FREE = 0
+EXTENSION_ODT = 1
+EXTENSION_DAQ = 3
+
+#: GET_DAQ_EVENT_INFO's MAX_DAQ_LIST for an event that takes any number of lists.
+ANY_LISTS = 0xFF
 
 #: GET_DAQ_RESOLUTION_INFO's TIMESTAMP_MODE bits 4 to 7: one tick's unit, in seconds.
 TIMESTAMP_UNITS = {
@@ -147,6 +159,9 @@ class Processor:
     #: Bytes in one of the slave's elements (CONNECT's address granularity):
     #: WRITE_DAQ counts an entry's size in them.
     granularity: int = 1
+    #: EXTENSION_FREE, or every entry of an ODT (EXTENSION_ODT) or of a list
+    #: (EXTENSION_DAQ) with the same address extension.
+    address_extension: int = EXTENSION_FREE
 
     @property
     def step(self) -> int:
@@ -177,6 +192,7 @@ def parse_processor(data: bytes, big_endian: bool) -> Processor:
         min_daq=data[6],
         max_events=max_events,
         id_field=(data[7] >> 6) & 0x03,
+        address_extension=(data[7] >> 4) & 0x03,
         prescaler=bool(properties & PROPERTY_PRESCALER),
         overload_msb=bool(properties & PROPERTY_OVERLOAD_MSB),
         # Said here whether the slave timestamps at all; the resolution
@@ -219,6 +235,8 @@ class StaticList:
     #: The event the list is tied to, or None for one the master chooses.
     fixed_event: int | None = None
     predefined: bool = False
+    #: Whether it can be a DAQ list at all: some are for stimulation only.
+    daq: bool = True
 
 
 def parse_list_info(number: int, data: bytes, big_endian: bool) -> StaticList:
@@ -233,6 +251,8 @@ def parse_list_info(number: int, data: bytes, big_endian: bool) -> StaticList:
         max_entries=data[3],
         fixed_event=fixed if properties & LIST_EVENT_FIXED else None,
         predefined=bool(properties & LIST_PREDEFINED),
+        # Neither bit is not allowed, and taken as a slave that never said.
+        daq=bool(properties & LIST_DAQ) or not properties & (LIST_DAQ | LIST_STIM),
     )
 
 
@@ -245,6 +265,8 @@ class Event:
     #: How often it happens, in seconds; 0 for an event with no fixed rate.
     period: float = 0.0
     priority: int = 0
+    #: How many lists it takes: ANY_LISTS for no limit, 0 for none just now.
+    max_lists: int = ANY_LISTS
 
     @property
     def shown(self) -> str:
@@ -268,7 +290,9 @@ def parse_event_info(channel: int, data: bytes, name: str = "") -> Event:
     # The unit is the low four bits; the high four are not the unit's.
     cycle, unit, priority = data[4], data[5] & 0x0F, data[6]
     scale = EVENT_TIME_UNITS.get(unit, 0.0)
-    return Event(channel=channel, name=name, period=cycle * scale, priority=priority)
+    return Event(
+        channel=channel, name=name, period=cycle * scale, priority=priority, max_lists=data[2]
+    )
 
 
 @dataclass(frozen=True)
@@ -359,9 +383,23 @@ def _fill(
                 )
             )
             continue
+        if item.address % processor.entry_granularity:
+            refused.append(
+                (
+                    item.key,
+                    f"at 0x{item.address:X}, where entries start on a multiple of "
+                    f"{processor.entry_granularity}",
+                )
+            )
+            continue
         entries = _entries_of(item, processor)
         placed = False
         for index, odt in enumerate(odts):
+            if (
+                processor.address_extension == EXTENSION_ODT
+                and odt.entries[0].extension != item.extension
+            ):
+                continue  # every entry of an ODT has the same extension
             room = (
                 max_dto
                 - processor.id_size
@@ -396,6 +434,7 @@ def plan(
     static_lists: list[StaticList] | None = None,
     max_odt: int = LAST_DTO_PID + 1,
     max_entries: int = 255,
+    events: list[Event] | None = None,
 ) -> Plan:
     """Lay the measurements out in lists and ODTs, one list for each event
     and prescaler: the prescaler is the list's, so a measurement sent every
@@ -406,13 +445,33 @@ def plan(
     in one that is not predefined and is free for it: tied to that event, or
     to none. ``max_odt`` and ``max_entries`` bound a dynamic list, where the
     slave says nothing more until an ALLOC fails.
+
+    ``events`` says how many lists each event takes; an event not among them
+    takes any number. A slave whose lists must each have one address
+    extension has a list for each extension on an event too.
     """
     timestamp = processor.timestamp_size > 0
     max_odt = min(max_odt, processor.most_odts)
     refused: list[tuple[str, str]] = []
-    by_event: dict[tuple[int, int], list[Measured]] = {}
+    by_event: dict[tuple[int, int, int], list[Measured]] = {}
+    per_list = processor.address_extension == EXTENSION_DAQ
     for item in measured:
-        by_event.setdefault((item.event, max(1, item.prescaler)), []).append(item)
+        key = (item.event, max(1, item.prescaler), item.extension if per_list else 0)
+        by_event.setdefault(key, []).append(item)
+    room = {e.channel: e.max_lists for e in events or [] if e.max_lists != ANY_LISTS}
+    given = {}
+    for key in sorted(by_event):
+        if room.get(key[0], 1) <= 0:
+            why = (
+                f"event {key[0]} takes no DAQ list just now"
+                if key[0] in room and not given.get(key[0])
+                else f"event {key[0]} takes no more DAQ lists"
+            )
+            refused.extend((i.key, why) for i in by_event.pop(key))
+            continue
+        if key[0] in room:
+            room[key[0]] -= 1
+            given[key[0]] = True
 
     lists: list[DaqList] = []
     if processor.dynamic:
@@ -428,7 +487,7 @@ def plan(
                 lists.append(DaqList(number, key[0], odts, timestamp, key[1]))
                 number += 1
     else:
-        free = [s for s in static_lists or [] if not s.predefined]
+        free = [s for s in static_lists or [] if not s.predefined and s.daq]
         # The lists tied to an event first, so an event that has one does
         # not take a free list another event needs.
         for key in sorted(by_event, key=lambda k: not any(s.fixed_event == k[0] for s in free)):

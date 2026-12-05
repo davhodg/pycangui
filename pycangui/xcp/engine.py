@@ -17,7 +17,7 @@ import queue
 import struct
 import time
 from abc import ABC, abstractmethod
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 import can
 from PySide6.QtCore import QObject
@@ -58,6 +58,7 @@ from pycangui.xcp import (
     COMM_SLAVE_BLOCK,
     ERR_CMD_BUSY,
     ERR_CMD_UNKNOWN,
+    ERR_OUT_OF_RANGE,
     ERR_RESOURCE_TEMPORARY_NOT_ACCESSIBLE,
     ERROR_CODES,
     EV_CMD_PENDING,
@@ -88,6 +89,16 @@ SUB_GET_DAQ_ID = 0xFE
 
 #: How long a classic CAN frame is: what a padded command is filled out to.
 CAN_FRAME = 8
+#: The lengths a CAN FD frame can have.
+FD_LENGTHS = (0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 16, 20, 24, 32, 48, 64)
+#: XCP on CAN's GET_SLAVE_ID: its sub-command, the pattern a slave echoes,
+#: and how long answers are waited for, every slave on the bus answering.
+SUB_GET_SLAVE_ID = 0xFF
+SLAVE_PATTERN = b"XCP"
+SLAVE_WAIT = 0.3
+#: GET_VERSION, under the level 1 command code.
+CMD_LEVEL_1 = 0xC0
+SUB_GET_VERSION = 0x00
 #: CONNECT's address granularity bits, as bytes in one element.
 GRANULARITIES = {0: 1, 1: 2, 2: 4}
 
@@ -97,9 +108,22 @@ def _name(pid: int) -> str:
 
 
 class XcpError(Exception):
-    def __init__(self, code: int) -> None:
+    def __init__(self, code: int, data: bytes = b"") -> None:
         super().__init__(ERROR_CODES.get(code, f"0x{code:02X}"))
         self.code = code
+        #: What the error packet carried after its code.
+        self.data = data
+        #: BUILD_CHECKSUM's refusal: the most elements it sums at once.
+        self.max_block: int | None = None
+
+
+@dataclass(frozen=True)
+class FoundSlave:
+    """A slave that answered GET_SLAVE_ID: what it is sent and answers on."""
+
+    command_id: int
+    response_id: int
+    extended: bool
 
 
 #: Stands for "nobody has said yet", and cannot collide with a real
@@ -241,6 +265,14 @@ class XcpEngine(ABC):
     #: Whether every command goes out as a full 8-byte frame. An A2L's
     #: MAX_DLC_REQUIRED says the slave ignores a shorter one.
     pad = False
+    #: XCP on CAN FD, from the A2L: frames up to ``max_dlc`` bytes, which is
+    #: what a padded command is filled out to, and the data sent faster
+    #: where ``brs``.
+    fd = False
+    max_dlc = CAN_FRAME
+    brs = False
+    #: CAN_ID_MASTER_INCREMENTAL: each packet of a block on the next identifier.
+    incremental = False
     #: Told, in words, when a command is sent again because its answer did
     #: not come or the slave was busy. None to say nothing.
     on_recover = None
@@ -316,6 +348,15 @@ class XcpEngine(ABC):
     def session(self) -> Session | None:
         """What GET_STATUS says of the session; None for a protocol without it."""
         return None
+
+    def get_version(self) -> tuple[int, int, int, int] | None:
+        """GET_VERSION: the protocol and transport layers' versions, major and
+        minor each; None from a slave or protocol without it."""
+        return None
+
+    def find_slaves(self, broadcast_id: int, extended: bool) -> list[FoundSlave]:
+        """Ask every slave on the bus where it is: XCP on CAN's GET_SLAVE_ID."""
+        raise UnsupportedError(f"this {self.protocol} engine cannot look for slaves")
 
     def set_request(self, mode: int, config_id: int = 0) -> None:
         """SET_REQUEST: store the calibration, or clear a lost-setup flag."""
@@ -458,6 +499,12 @@ class AnswerTap(can.Listener):
         engine = self._engine
         if (
             msg.is_rx
+            and getattr(engine, "_found", None) is not None
+            and engine.takes_slave(bytes(msg.data), msg.arbitration_id, bool(msg.is_extended_id))
+        ):
+            return
+        if (
+            msg.is_rx
             and not msg.is_error_frame
             and (msg.arbitration_id, bool(msg.is_extended_id)) in getattr(engine, "daq_ids", ())
             and msg.arbitration_id != engine.res_id
@@ -527,6 +574,8 @@ class NativeCanEngine(XcpEngine):
         self.on_daq = None
         #: Whether to ask GET_DAQ_ID, which is optional: until a slave refuses it.
         self._asks_daq_id = True
+        #: The slaves that have answered GET_SLAVE_ID, while it is asked.
+        self._found: list[FoundSlave] | None = None
         #: When each event was last reported, by its code.
         self._events_said: dict[int, float] = {}
         self._answers = AnswerTap(bus, self)
@@ -662,10 +711,11 @@ class NativeCanEngine(XcpEngine):
         while not self._responses.empty():  # drop stale responses
             self._responses.get_nowait()
         self._send(bytes([pid]) + payload)
-        for packet in then:
+        for n, packet in enumerate(then, 1):
             if gap:
                 time.sleep(gap)  # the slave's MIN_ST
-            self._send(packet)
+            # A slave may want each packet of a block one identifier on.
+            self._send(packet, self.cmd_id + n if self.incremental else None)
         got = []
         while len(got) < answers:
             try:
@@ -678,16 +728,28 @@ class NativeCanEngine(XcpEngine):
             if data[0] == PID_EV and len(data) > 1 and data[1] == EV_CMD_PENDING:
                 continue
             if data[0] == PID_ERR:
-                raise XcpError(data[1] if len(data) > 1 else 0x31)
+                raise XcpError(data[1] if len(data) > 1 else 0x31, bytes(data[2:]))
             if data[0] != PID_RES:
                 raise XcpError(0x31)
             got.append(bytes(data[1:]))
         return got
 
-    def _send(self, frame: bytes) -> None:
+    def _send(self, frame: bytes, can_id: int | None = None) -> None:
+        """One packet to the slave, on its command identifier or ``can_id``."""
+        self._send_to(self.cmd_id if can_id is None else can_id, self.extended, frame)
+
+    def _send_to(self, can_id: int, extended: bool, frame: bytes) -> None:
+        """A packet padded where the A2L says the slave wants whole frames, and
+        on CAN FD to a length a frame can have."""
+        if self.fd:
+            want = self.max_dlc if self.pad else len(frame)
+            size = next((n for n in FD_LENGTHS if n >= want), FD_LENGTHS[-1])
+            frame = frame.ljust(size, b"\x00")
+            self._bus.send(can_id, frame, extended=extended, fd=True, brs=self.brs)
+            return
         if self.pad:
             frame = frame.ljust(CAN_FRAME, b"\x00")
-        self._bus.send(self.cmd_id, frame, extended=self.extended)
+        self._bus.send(can_id, frame, extended=extended)
 
     @property
     def _big_endian(self) -> bool:
@@ -895,6 +957,10 @@ class NativeCanEngine(XcpEngine):
         length = struct.unpack(order, r[3:7])[0] if len(r) >= 7 else 0
         if not length:
             return ""
+        if r[0] & 0x02:
+            # COMPRESSED_ENCRYPTED: bytes only the slave's own tool can read.
+            self._say("GET_ID's answer is compressed or encrypted, and is not read")
+            return ""
         data = r[7 : 7 + length] if r[0] & 0x01 else self._upload(length)
         return data.split(b"\x00", 1)[0].decode("latin-1")
 
@@ -915,6 +981,40 @@ class NativeCanEngine(XcpEngine):
 
     def set_request(self, mode: int, config_id: int = 0) -> None:
         self.command(CMD_SET_REQUEST, bytes([mode]) + self._word(config_id))
+
+    def get_version(self) -> tuple[int, int, int, int] | None:
+        try:
+            # reserved, protocol major and minor, transport major and minor
+            r = self.command(CMD_LEVEL_1, bytes([SUB_GET_VERSION]), repeat=False)
+        except (XcpError, TimeoutError):
+            return None  # optional; CONNECT has said the major versions
+        return (r[1], r[2], r[3], r[4]) if len(r) >= 5 else None
+
+    def find_slaves(self, broadcast_id: int, extended: bool) -> list[FoundSlave]:
+        """GET_SLAVE_ID on the broadcast identifier, identify by echo: every
+        slave answers on its response identifier, with the pattern and the
+        identifier it is sent commands on (Intel order, whatever its own)."""
+        self._found = []
+        try:
+            # Mode 0: identify by echo.
+            frame = bytes([CMD_TRANSPORT_LAYER, SUB_GET_SLAVE_ID]) + SLAVE_PATTERN + b"\x00"
+            self._send_to(broadcast_id, extended, frame)
+            time.sleep(SLAVE_WAIT)
+        finally:
+            found, self._found = self._found, None
+        return list(dict.fromkeys(found))
+
+    def takes_slave(self, data: bytes, can_id: int, extended: bool) -> bool:
+        """An answer to GET_SLAVE_ID, while one is being asked, on whatever
+        identifier it comes. On the thread that reads the bus."""
+        found = self._found
+        if found is None or len(data) < 8 or data[:4] != bytes([PID_RES]) + SLAVE_PATTERN:
+            return False
+        command = struct.unpack("<I", data[4:8])[0]
+        found.append(
+            FoundSlave(command & 0x1FFFFFFF, can_id, extended or bool(command & 0x80000000))
+        )
+        return True
 
     def store_calibration(self, wait: float = LONG_TIMEOUT) -> None:
         """SET_REQUEST to store, then GET_STATUS until the slave has cleared
@@ -1048,9 +1148,15 @@ class NativeCanEngine(XcpEngine):
         self._set_mta(address, extension)
         # The block size is in elements.
         payload = bytes([0x00, 0x00, 0x00]) + self._pack_address(-(-size // self._granularity))
-        r = self.command(CMD_BUILD_CHECKSUM, payload, mta=(address, extension))
-        # The checksum type, two reserved bytes, then the checksum as a DWORD.
         order = ">I" if self._big_endian else "<I"
+        try:
+            r = self.command(CMD_BUILD_CHECKSUM, payload, mta=(address, extension))
+        except XcpError as exc:
+            # Too big a block: MTA_BLOCK_SIZE_ALIGN, then the most it sums.
+            if exc.code == ERR_OUT_OF_RANGE and len(exc.data) >= 6:
+                exc.max_block = struct.unpack(order, exc.data[2:6])[0] or None
+            raise
+        # The checksum type, two reserved bytes, then the checksum as a DWORD.
         return r[0], struct.unpack(order, r[3:7])[0], 4
 
     # --- DAQ lists ------------------------------------------------------------------

@@ -26,6 +26,12 @@ CAN, which most do. Ticked, the two boxes show the A2L's and cannot be typed
 into; unticked, they are yours again. An A2L with none to give shows no tick
 box, and nor does a CCP engine, since the identifiers in question are XCP's.
 
+**Find** appears for XCP. It sends GET_SLAVE_ID on a broadcast identifier --
+the A2L's `CAN_ID_BROADCAST` where it gives one, otherwise the one typed last --
+and every XCP slave on the bus answers with the identifiers it is on. The
+one found goes in the boxes, with **IDs from A2L** unticked; when several
+answer, you choose. Nothing is connected to until you press **Connect**.
+
 **Station** appears for CCP only. CCP addresses a controller by a station
 number as well as by identifiers, so several controllers can share one pair
 and answer in turn; a station the slave does not recognise gets no answer at
@@ -53,7 +59,12 @@ Connecting over XCP also asks the slave, with GET_ID, which A2L it goes
 with, and says so. A name that is not the A2L loaded is said but not warned
 about, since files are renamed far more often than they are wrong; the EPK,
 below, is the real check. GET_ID is optional, and a slave without it is
-connected to all the same.
+connected to all the same; an answer the slave has compressed or encrypted is
+said and not read. Connecting also asks GET_VERSION, and says which versions
+of the protocol and of XCP on CAN the slave follows, where it answers.
+
+A slave can end the session itself, and says so with an event; pycangui is
+then disconnected, as the slave already is.
 
 GET_STATUS, asked on connecting, says more than what is locked. A slave
 that has lost its calibration and page setup, or its DAQ lists -- an ECU
@@ -170,7 +181,8 @@ a value bigger than an entry, an event with no list left -- is polled instead,
 and the output says which and why. The ECU's timestamps are put on pycangui's
 clock, so its values line up with everything else in **Signals and Plot**,
 and pausing stops the lists until the pause ends. Disconnecting stops them
-too.
+too. A slave that loses DAQ cycles because it has too much to send says so in
+its packets, and the output says how many so far, no more than once a second.
 
 A slave that protects DAQ with its seed and key is unlocked on connecting, by
 the same hook or DLL as **Unlock CAL**, before anything about DAQ is asked.
@@ -182,6 +194,13 @@ GET_DAQ_RESOLUTION_INFO and, for fixed lists, GET_DAQ_LIST_INFO). All three
 are optional in XCP, and what a slave without one does not say is taken from
 the A2L's `DAQ` block in its `IF_DATA XCP` -- XCP on CAN's own, where it has
 one -- and the output says so. Without either, DAQ is not available.
+
+What the slave says limits how the lists are filled. One that takes a single
+address extension in each ODT, or in each list, has measurements in
+different address spaces put apart; an entry's address must be a multiple of
+the slave's entry size, and one that is not is polled. A fixed list the slave
+keeps for stimulation is not used to measure, and an event that takes only so
+many lists, or none just now, is given no more.
 
 The lists' packets come on the slave's response identifier, unless the A2L's
 `XCP_ON_CAN` gives a list or an event identifiers of their own
@@ -216,7 +235,10 @@ log is the pane's. **Operation** chooses what it does:
 - **Upload to file** reads the ticked areas into an Intel HEX, S-record or raw
   binary file. A raw binary has no addresses, so it holds one area only.
 - **Checksum** has the slave sum each ticked area with BUILD_CHECKSUM. With a
-  file chosen, it sums the file's bytes in each area instead, and compares.
+  file chosen, it sums the file's bytes in each area instead, and compares. An
+  area bigger than the slave sums at once is summed in blocks: no bigger than
+  the A2L's `MAX_BLOCK_SIZE`, and, where the slave refuses a block and says the
+  most it takes, no bigger than that.
 
 The file is an Intel HEX, S-record or raw binary, as on the UDS tab; a raw
 binary needs its start address typed in.
@@ -390,6 +412,14 @@ Single values, and rows of them:
   place without anything else saying so.
 - **`MAX_DLC_REQUIRED`** in `XCP_ON_CAN`: every command is sent as a full
   eight-byte frame, for a slave that ignores a shorter one.
+- **CAN FD**: a `CAN_FD` block in `XCP_ON_CAN`, or an identifier with bit 30
+  set, has commands sent as CAN FD frames, each a length CAN FD has, and up to
+  the block's `MAX_DLC` with `MAX_DLC_REQUIRED`; with a data bit rate given, the
+  data goes at it. The bus must be connected for CAN FD too, and connecting
+  warns when it is not.
+- **`CAN_ID_BROADCAST`** is offered by **Find**, and
+  **`CAN_ID_MASTER_INCREMENTAL`** has each packet of a block sent on the
+  command identifier one higher than the last.
 - **Arrays**: a measurement with `MATRIX_DIM` or `ARRAY_SIZE`, and a `VAL_BLK`
   characteristic. The row shows the type and how many, `UWORD[16]`.
   Double-click it to read every value, which opens it into a row for each,

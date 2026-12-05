@@ -21,6 +21,8 @@ since the last version, and comes out in the next one.
 - Axis points stored as differences (`DEPOSIT DIFFERENCE`) are read as the points they add up to, and one written keeps the points after it.
 - Cuboids, three-dimensional maps, read and written, their table a map at a time for the Z point chosen; the demo has one.
 - XCP DAQ from a slave that does not describe its DAQ, from the A2L's `DAQ` block; and DAQ lists on identifiers of their own, from the A2L's `XCP_ON_CAN` and the slave's GET_DAQ_ID.
+- XCP on CAN FD, from the A2L's `CAN_FD` block or bit 30 of its identifiers, and `CAN_ID_MASTER_INCREMENTAL`.
+- XCP: *Find* sends GET_SLAVE_ID and puts the slave found in the identifier boxes; connecting says the slave's GET_VERSION.
 - XCP: *Store* on the Pages tab saves the slave's calibration in its non-volatile memory, and *Freeze* has a segment store the page in use; a setup the slave says it lost is cleared and made again.
 
 ### Changed
@@ -31,6 +33,8 @@ since the last version, and comes out in the next one.
 
 - The demo XCP slave's ERR_ACCESS_DENIED has the standard's code, 0x24.
 - XCP: an event from the slave during a command no longer fails it, but is logged; DAQ packets flagged after an overload are read, DAQ entries on word- and dword-addressed slaves are the right size, an event's period is read whatever its unit byte's high bits, and ERR_RESOURCE_TEMPORARY_NOT_ACCESSIBLE is asked again.
+- XCP DAQ keeps to the slave's address-extension rule, entry alignment, STIM-only lists and each event's list limit.
+- XCP: a session the slave ends leaves pycangui disconnected, lost DAQ cycles are told, a checksum the slave refuses as too big is summed in blocks it takes, and a compressed GET_ID is not read as a name.
 - An A2L `AXIS_PTS` that no curve or map uses is read as all its points, not its first alone.
 - Detaching a pane that is already floating keeps it where it is, at its size.
 - Installing a plugin, or *Reload plugins*, no longer closes the other plugins' panes or docks them on the right: they stay open and where they were, renamed and second panes included.

@@ -76,6 +76,16 @@ RATE_HZ = 100
 
 COMMAND_ID = 0x7A0
 RESPONSE_ID = 0x7A1
+#: Where GET_SLAVE_ID is sent to find every slave on the bus.
+BROADCAST_ID = 0x7A2
+#: XCP on CAN's own commands, under one code: GET_SLAVE_ID is one of them.
+TRANSPORT_LAYER_CMD = 0xF2
+GET_SLAVE_ID = 0xFF
+#: GET_VERSION, under the level 1 command code: protocol 1.5, transport 1.5.
+LEVEL_1_CMD = 0xC0
+GET_VERSION = 0x00
+VERSION = bytes([1, 5, 1, 5])
+EV_SESSION_TERMINATED = 0x07
 
 #: Command codes, from the ASAM XCP standard.
 CONNECT = 0xFF
@@ -328,6 +338,13 @@ def start(node, *, ctx):
     node.state.started = time.monotonic()
 
 
+def end_session(node) -> None:
+    """The slave ends the session itself, and says so with an event."""
+    if node.state.connected:
+        node.state.connected = False
+        node.send(RESPONSE_ID, bytes([EVENT, EV_SESSION_TERMINATED]))
+
+
 def ecu_state_change(node) -> None:
     """The ECU changes state: the master's DAQ lists and page setup are lost,
     GET_STATUS says so, and an event says to ask."""
@@ -438,7 +455,19 @@ def _send_daq(node) -> None:
 
 
 def on_frame(node, frame, *, ctx):
-    if frame.arbitration_id != COMMAND_ID or frame.is_extended_id:
+    if frame.is_extended_id:
+        return
+    if frame.arbitration_id == BROADCAST_ID:
+        data = bytes(frame.data)
+        # GET_SLAVE_ID, identify by echo: answered whether connected or not,
+        # with the identifier commands come on, in Intel order.
+        if data[:5] == bytes([TRANSPORT_LAYER_CMD, GET_SLAVE_ID]) + b"XCP" and data[5:6] in (
+            b"",
+            bytes(1),
+        ):
+            node.send(RESPONSE_ID, bytes([POSITIVE]) + b"XCP" + struct.pack("<I", COMMAND_ID))
+        return
+    if frame.arbitration_id != COMMAND_ID:
         return
     answer = _handle(node, bytes(frame.data))
     # A block UPLOAD is answered in several packets; the middle of a
@@ -466,6 +495,11 @@ def _handle(node, data: bytes) -> bytes | list[bytes] | None:
             + struct.pack("<H", 8)
             + bytes([0x01, 0x01])
         )
+
+    if command == LEVEL_1_CMD and node.state.connected:
+        if len(data) > 1 and data[1] == GET_VERSION:
+            return bytes([POSITIVE, 0]) + VERSION
+        return bytes([ERROR, ERR_CMD_UNKNOWN])
 
     if not node.state.connected:
         # Everything else is meaningless before CONNECT, and answering

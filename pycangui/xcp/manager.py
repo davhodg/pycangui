@@ -19,6 +19,7 @@ from __future__ import annotations
 import math
 import queue
 import threading
+import time
 from dataclasses import dataclass
 from itertools import groupby
 from pathlib import Path
@@ -35,7 +36,9 @@ from pycangui.core.signals import SignalHub
 from pycangui.uds import images
 from pycangui.xcp import (
     DATATYPES,
+    ERR_OUT_OF_RANGE,
     EV_ECU_STATE_CHANGE,
+    EV_SESSION_TERMINATED,
     REQUEST_CLEAR_CAL_LOST,
     REQUEST_CLEAR_DAQ_LOST,
     RESOURCE_CAL,
@@ -145,6 +148,10 @@ class XcpManager(QObject):
     set_finished = Signal()
     #: From the worker: the DAQ lists should be set up again.
     _daq_wanted = Signal()
+    #: From the thread that reads the bus: the slave ended the session.
+    _session_over = Signal()
+    #: The slaves GET_SLAVE_ID found, as a list of FoundSlave.
+    slaves_found = Signal(object)
 
     def __init__(self, bus: BusManager, hooks: Hooks, signals: SignalHub, ctx: Context) -> None:
         super().__init__()
@@ -193,6 +200,11 @@ class XcpManager(QObject):
         self._daq_timer = QTimer(self, singleShot=True, interval=REBUILD_AFTER_MS)
         self._daq_timer.timeout.connect(self._rebuild_daq)
         self._daq_wanted.connect(self._daq_timer.start)
+        self._session_over.connect(self._on_session_over)
+        #: Packets flagged after a lost DAQ cycle: how many were said, and when.
+        self._overloads_said = (0, 0.0)
+        #: The most bytes the slave sums at once, from its own refusal.
+        self._sum_most: int | None = None
         if (pause := getattr(ctx, "pause", None)) is not None:
             self._paused = pause.paused
             pause.changed.connect(self.set_paused)
@@ -276,6 +288,11 @@ class XcpManager(QObject):
             return
         ids = self.a2l.xcp_on_can if self.a2l is not None else None
         self.engine.pad = bool(ids and ids.padded)
+        if hasattr(self.engine, "fd"):
+            self.engine.fd = bool(ids and ids.fd)
+            self.engine.max_dlc = ids.max_dlc if ids else 8
+            self.engine.brs = bool(ids and ids.fd and ids.data_bitrate)
+            self.engine.incremental = bool(ids and ids.incremental)
         if hasattr(self.engine, "known_daq_ids"):
             # Where the DAQ lists may come from, and what the slave's DAQ is
             # where the slave will not say.
@@ -337,6 +354,8 @@ class XcpManager(QObject):
         def fn() -> str:
             info = self.engine.connect()
             self.set_connected(True)
+            self._sum_most = None
+            self._overloads_said = (0, 0.0)
             order = "big-endian" if info.big_endian else "little-endian"
             elements = f", {info.granularity}-byte elements" if info.granularity > 1 else ""
             elements += f", {info.blocks}" if getattr(info, "blocks", "") else ""
@@ -353,6 +372,10 @@ class XcpManager(QObject):
             except (XcpError, TimeoutError, ValueError) as exc:
                 epk = f"EPK not read: {exc or type(exc).__name__}"
             said += f"; {self._identify()}" if self._identify_wanted() else ""
+            if (version := self.engine.get_version()) is not None:
+                said += "; protocol {}.{}, transport {}.{}".format(*version)
+            if getattr(self.engine, "fd", False) and not getattr(self._bus, "fd", True):
+                said += "; the A2L says CAN FD, and the bus is not connected for it"
             if self.engine.can_store:
                 said += "".join(f"; {part}" for part in self._settle(info.session))
             # Which page is in use, where the A2L says there are pages: a
@@ -460,6 +483,14 @@ class XcpManager(QObject):
         that changed state may have lost what pycangui set up: asked."""
         if code == EV_ECU_STATE_CHANGE and self._connected:
             self._submit("Status", self._recheck)
+        elif code == EV_SESSION_TERMINATED:
+            self._session_over.emit()
+
+    def _on_session_over(self) -> None:
+        """The slave ended the session itself: disconnected, as it now is."""
+        if self._connected:
+            self.set_connected(False)
+            self.result.emit(f"{self.protocol}: the slave ended the session; disconnected")
 
     def _recheck(self) -> str:
         """GET_STATUS again, and what the slave lost set up again."""
@@ -474,6 +505,22 @@ class XcpManager(QObject):
             self._daq_wanted.emit()
             said.append("DAQ lists set up again")
         return f"{self.protocol}: {'; '.join(said)}" if said else ""
+
+    def find_slaves(self, broadcast_id: int, extended: bool) -> None:
+        """GET_SLAVE_ID on ``broadcast_id``: every XCP slave on the bus says
+        which identifiers it is on. Told by ``slaves_found``."""
+
+        def fn() -> str:
+            found = self.engine.find_slaves(broadcast_id, extended)
+            self.slaves_found.emit(found)
+            if not found:
+                return f"{self.protocol}: no slave answered on 0x{broadcast_id:X}"
+            listed = ", ".join(
+                f"command 0x{f.command_id:X} response 0x{f.response_id:X}" for f in found
+            )
+            return f"{self.protocol}: {len(found)} slave(s) found: {listed}"
+
+        self._submit("Find slaves", fn)
 
     def store_calibration(self) -> None:
         """Have the slave save its calibration to non-volatile memory, which it
@@ -1398,7 +1445,10 @@ class XcpManager(QObject):
             daqs.Measured(name, p.address, DATATYPES[p.datatype][1], event, p.extension, every)
             for name, (p, event, every) in wanted.items()
         ]
-        plan = daqs.plan(measured, processor, self.info.max_dto, static_lists=static)
+        # How many lists each event takes: the slave's word first, since it
+        # may say an event takes none just now.
+        limits = list(self._slave_events) or self._a2l_events()
+        plan = daqs.plan(measured, processor, self.info.max_dto, static_lists=static, events=limits)
         params = {name: p for name, (p, _e, _n) in wanted.items()}
 
         def start() -> str:
@@ -1423,6 +1473,14 @@ class XcpManager(QObject):
 
         self._submit("DAQ", start)
 
+    def _say_overloads(self, count: int) -> None:
+        """That the slave lost DAQ cycles, no more than once a second."""
+        _said, when = self._overloads_said
+        now = time.monotonic()
+        if now - when >= 1.0:
+            self._overloads_said = (count, now)
+            self.result.emit(f"{self.protocol}: the slave lost DAQ cycles, {count} so far")
+
     def _on_daq(self, data: bytes, at: float) -> None:
         """One DAQ packet, on the thread that reads the bus: its values to the
         signal hub, at the ECU's time put onto pycangui's clock."""
@@ -1430,6 +1488,8 @@ class XcpManager(QObject):
         if decoder is None:
             return
         sample = decoder.decode(data)
+        if decoder.overloads != self._overloads_said[0]:
+            self._say_overloads(decoder.overloads)
         if sample is None:
             return
         when = at
@@ -1602,9 +1662,9 @@ class XcpManager(QObject):
                     self.progress.emit("Reading back", done, total)
             return ", read back and the same"
         for run in runs:
-            for address, data in self._blocks(run.address, run.data):
-                self._step()
-                kind, value, width = self.engine.checksum(address, len(data), **_space(run))
+            for address, data, (kind, value, width) in self._summed(
+                run.address, run.data, _space(run)
+            ):
                 line, same = self._compare(kind, value, width, data, options.checksum_kind)
                 self.result.emit(f"Checksum {run.area} 0x{address:X}+0x{len(data):X}: {line}")
                 if same is False:
@@ -1615,17 +1675,29 @@ class XcpManager(QObject):
         """What the A2L says about this protocol's checksum, if anything."""
         return self.a2l.checksums.get(self.protocol) if self.a2l is not None else None
 
-    def _blocks(self, address: int, data):
-        """A stretch to be summed, in blocks no bigger than the A2L allows.
-
-        ``data`` is the file's bytes, or a size where there is no file.
-        """
+    def _summed(self, address: int, data, space: dict):
+        """BUILD_CHECKSUM over a stretch, in blocks no bigger than the A2L
+        allows, nor than the slave says it sums when it refuses a bigger one:
+        each block's address, its bytes (or size), and the checksum."""
         size = data if isinstance(data, int) else len(data)
         info = self.a2l_checksum()
-        most = info.max_block if info and info.max_block else size
-        for at in range(0, size, max(most, 1)):
+        g = self.info.granularity if self.info else 1
+        at = 0
+        while at < size:
+            most = min(m for m in (info and info.max_block, self._sum_most, size) if m)
             part = min(most, size - at)
-            yield address + at, (part if isinstance(data, int) else data[at : at + part])
+            self._step()
+            try:
+                found = self.engine.checksum(address + at, part, **space)
+            except XcpError as exc:
+                smaller = (exc.max_block or 0) * g
+                if exc.code != ERR_OUT_OF_RANGE or not 0 < smaller < part:
+                    raise
+                self._sum_most = smaller
+                self.result.emit(f"Checksum: the slave sums 0x{smaller:X} bytes at a time")
+                continue
+            yield address + at, (part if isinstance(data, int) else data[at : at + part]), found
+            at += part
 
     def _compare(self, kind, value, width, data, chosen) -> tuple[str, bool | None]:
         """What the slave said, and whether it is the file's: None where it
@@ -1693,12 +1765,10 @@ class XcpManager(QObject):
             differ = []
             for n, (area, data) in enumerate(ranges):
                 self.progress.emit(f"Checksum {area.name}", n, len(ranges))
-                for address, part in self._blocks(
-                    area.address, area.size if data is None else data
+                for address, part, (found, value, width) in self._summed(
+                    area.address, area.size if data is None else data, _space(area)
                 ):
-                    self._step()
                     size = part if isinstance(part, int) else len(part)
-                    found, value, width = self.engine.checksum(address, size, **_space(area))
                     sent = None if isinstance(part, int) else part
                     line, same = self._compare(found, value, width, sent, kind)
                     self.result.emit(f"Checksum {area.name} 0x{address:X}+0x{size:X}: {line}")

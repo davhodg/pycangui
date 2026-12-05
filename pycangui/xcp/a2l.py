@@ -48,7 +48,14 @@ from itertools import pairwise, product
 from pathlib import Path
 
 from pycangui.xcp import DATATYPES, CalPage, layouts
-from pycangui.xcp.daq import EVENT_TIME_UNITS, TIMESTAMP_UNITS, Event, Processor, StaticList
+from pycangui.xcp.daq import (
+    ANY_LISTS,
+    EVENT_TIME_UNITS,
+    TIMESTAMP_UNITS,
+    Event,
+    Processor,
+    StaticList,
+)
 from pycangui.xcp.formula import FormulaError, compile_formula
 
 #: Comments, quoted strings, and everything else up to the next space. A string
@@ -572,6 +579,15 @@ class XcpOnCan:
     #: own (DAQ_LIST_CAN_ID ... FIXED) and an event's (EVENT_CAN_ID_LIST),
     #: each with whether it is 29-bit.
     daq_ids: tuple[tuple[int, bool], ...] = ()
+    #: CAN FD: bit 30 of an identifier, or a CAN_FD block, which gives the
+    #: longest frame and the data phase's rate.
+    fd: bool = False
+    max_dlc: int = 8
+    data_bitrate: int | None = None
+    #: CAN_ID_BROADCAST, which GET_SLAVE_ID is sent on to find slaves.
+    broadcast_id: int | None = None
+    #: CAN_ID_MASTER_INCREMENTAL: each packet of a block on the next identifier.
+    incremental: bool = False
 
 
 #: Told how far a read has got, from 0 to 1. A big file is seconds of work,
@@ -2123,7 +2139,16 @@ def _daq_events(module: _Block) -> list[Event]:
             scale = EVENT_TIME_UNITS.get(unit or 0, 0.0)
             priority = _integer(fields[7]) or 0
             name = _plain(fields[0]) or _plain(fields[1])
-            found.append(Event(channel, name, (cycle or 0) * scale, priority))
+            most = _integer(fields[4])
+            found.append(
+                Event(
+                    channel,
+                    name,
+                    (cycle or 0) * scale,
+                    priority,
+                    max_lists=ANY_LISTS if most is None else most,
+                )
+            )
     return found
 
 
@@ -2139,6 +2164,11 @@ ENTRY_GRANULARITIES = {
     "GRANULARITY_ODT_ENTRY_SIZE_DAQ_WORD": 2,
     "GRANULARITY_ODT_ENTRY_SIZE_DAQ_DWORD": 4,
     "GRANULARITY_ODT_ENTRY_SIZE_DAQ_DLONG": 8,
+}
+ADDRESS_EXTENSIONS = {
+    "ADDRESS_EXTENSION_FREE": 0,
+    "ADDRESS_EXTENSION_ODT": 1,
+    "ADDRESS_EXTENSION_DAQ": 3,
 }
 TIMESTAMP_SIZES = {"NO_TIME_STAMP": 0, "SIZE_BYTE": 1, "SIZE_WORD": 2, "SIZE_DWORD": 4}
 TIMESTAMP_UNIT_WORDS = {
@@ -2178,6 +2208,7 @@ def _daq_processor(module: _Block) -> tuple[Processor | None, list[StaticList]]:
             min_daq=min_daq,
             max_events=max_events,
             id_field=ID_FIELDS.get(str(words[6]), 0),
+            address_extension=ADDRESS_EXTENSIONS.get(str(words[5]), 0),
             prescaler=daq.has("PRESCALER_SUPPORTED"),
             max_entry_size=max_entry or 255,
             entry_granularity=ENTRY_GRANULARITIES.get(str(words[7]), 1),
@@ -2211,6 +2242,7 @@ def _daq_processor(module: _Block) -> tuple[Processor | None, list[StaticList]]:
                     max_entries=(_integer(most_entries[0]) or 0) if most_entries else 0,
                     fixed_event=_integer(fixed[0]) if fixed else None,
                     predefined=bool(block.blocks("PREDEFINED")),
+                    daq=(block.after("DAQ_LIST_TYPE") or ["DAQ"])[0] != "STIM",
                 )
             )
         return processor, lists
@@ -2289,13 +2321,26 @@ def _xcp_on_can(module: _Block) -> XcpOnCan | None:
             for at, word in enumerate(words[:-1]):
                 if word == "FIXED" and (number := _integer(words[at + 1])) is not None:
                     daq_ids.append((number & 0x1FFFFFFF, bool(number & 0x80000000)))
+        fd_blocks = block.blocks("CAN_FD")
+        fd_block = fd_blocks[0] if fd_blocks else None
+        most = fd_block.after("MAX_DLC") if fd_block else None
+        data_rate = fd_block.after("CAN_FD_DATA_TRANSFER_BAUDRATE") if fd_block else None
+        broadcast = block.after("CAN_ID_BROADCAST")
+        broadcast_id = _integer(broadcast[0]) if broadcast else None
+        fd = fd_block is not None or bool((command | response) & 0x40000000)
         return XcpOnCan(
             command_id=command & 0x1FFFFFFF,
             response_id=response & 0x1FFFFFFF,
             extended=bool((command | response) & 0x80000000),
             bitrate=_integer(rate[0]) if rate else None,
-            padded=block.has("MAX_DLC_REQUIRED"),
+            padded=block.has("MAX_DLC_REQUIRED")
+            or bool(fd_block and fd_block.has("MAX_DLC_REQUIRED")),
             daq_ids=tuple(dict.fromkeys(daq_ids)),
+            fd=fd,
+            max_dlc=(_integer(most[0]) or 64) if most else (64 if fd else 8),
+            data_bitrate=_integer(data_rate[0]) if data_rate else None,
+            broadcast_id=None if broadcast_id is None else broadcast_id & 0x1FFFFFFF,
+            incremental=block.has("CAN_ID_MASTER_INCREMENTAL"),
         )
     return None
 

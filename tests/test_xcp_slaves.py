@@ -30,6 +30,8 @@ class FakeSlave:
         self.mta = 0
         self.locked = RESOURCE_CAL | RESOURCE_PGM
         self.sent: list[bytes] = []
+        #: Each frame's identifier, and whether it went as CAN FD and switched rate.
+        self.frames: list[tuple[int, bool, bool]] = []
         self._seed_at = 0
         self._key = bytearray()
         self._asked = 0
@@ -122,8 +124,9 @@ class FakeBus:
         self.slave = slave
         self.engine = engine
 
-    def send(self, can_id, data, extended=False) -> None:
+    def send(self, can_id, data, extended=False, fd=False, brs=False) -> None:
         self.slave.sent.append(bytes(data))
+        self.slave.frames.append((can_id, fd, brs))
         answer = self.slave.answer(bytes(data))
         for packet in self.slave.before.pop(data[0], []):
             self.deliver(packet)

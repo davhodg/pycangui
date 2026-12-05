@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QMenu,
@@ -143,6 +144,11 @@ ID_TIP = (
     "\n"
     "Whether they are 11-bit or 29-bit is in how they are written: anything\n"
     "above 7FF is 29-bit, and so is an id written out in eight digits."
+)
+FIND_TIP = (
+    "Ask every XCP slave on the bus which identifiers it is on (GET_SLAVE_ID),\n"
+    "sent on the broadcast identifier the A2L gives, or one typed. The one\n"
+    "found, or the one chosen of several, goes in the boxes."
 )
 FROM_A2L_TIP = (
     "Take the identifiers from the A2L, which gives them for XCP on CAN.\n"
@@ -365,6 +371,9 @@ class XcpView(QWidget):
         self.from_a2l.setToolTip(FROM_A2L_TIP)
         self.from_a2l.setChecked(bool(cfg.get("from_a2l", False)))
         self.from_a2l.toggled.connect(lambda _on: self._whose_ids())
+        self.find_btn = icons.beside(QPushButton("Find"), icons.SEARCH)
+        self.find_btn.setToolTip(FIND_TIP)
+        self.find_btn.clicked.connect(lambda _checked=False: self._find())
         self.connect_btn = icons.beside(QPushButton("Connect"), icons.CONNECT)
         self.connect_btn.setCheckable(True)
         self.connect_btn.toggled.connect(self._toggle_connect)
@@ -402,6 +411,7 @@ class XcpView(QWidget):
         bar.addWidget(self.station_label)
         bar.addWidget(self.station)
         bar.addWidget(self.from_a2l)
+        bar.addWidget(self.find_btn)
         bar.addWidget(self.connect_btn)
         bar.addWidget(self.unlock_btn)
         # Which calibration page is in use, once it is known: shown only for a
@@ -561,6 +571,7 @@ class XcpView(QWidget):
         manager.paged.connect(self._on_paged)
         manager.events_known.connect(self._on_events)
         manager.connected.connect(lambda _on: self._ids_changed())
+        manager.slaves_found.connect(self._on_found)
         self.engine_box.currentTextChanged.connect(lambda _n: self._engine_changed())
         ctx.pause.stop_all_requested.connect(self.stop_polling)
         if manager.a2l is not None:
@@ -590,8 +601,61 @@ class XcpView(QWidget):
         wanted = self.manager.needs_station
         self.station.setVisible(wanted)
         self.station_label.setVisible(wanted)
+        self.find_btn.setVisible(self.manager.protocol == "XCP")
         if hasattr(self, "from_a2l"):
             self._whose_ids()  # the A2L's are XCP's, and no use to a CCP engine
+
+    # --- finding slaves ---------------------------------------------------------------
+    def _find(self) -> None:
+        """Ask which broadcast identifier to send GET_SLAVE_ID on: the A2L's,
+        or the last one typed, offered."""
+        ids = self._a2l_ids()
+        if ids is not None and ids.broadcast_id is not None:
+            offered = id_text(ids.broadcast_id, ids.extended)
+        else:
+            offered = str(self.ctx.settings.get("xcp.broadcast", ""))
+        typed, ok = QInputDialog.getText(
+            self, "Find XCP slaves", "Broadcast ID (hex):", text=offered
+        )
+        broadcast = self._id_of(typed)
+        if not ok or broadcast is None:
+            return
+        self.ctx.settings.set("xcp.broadcast", typed.strip())
+        self.manager.find_slaves(broadcast, is_extended(typed.strip()))
+
+    @staticmethod
+    def _id_of(typed: str) -> int | None:
+        try:
+            value = int(typed.strip(), 16)
+        except ValueError:
+            return None
+        return value if 0 <= value <= 0x1FFFFFFF else None
+
+    @Slot(object)
+    def _on_found(self, found: list) -> None:
+        """The slave found goes in the boxes; of several, the one chosen."""
+        if not found or self.manager.is_connected:
+            return
+        chosen = found[0]
+        if len(found) > 1:
+            names = [
+                f"command {id_text(f.command_id, f.extended)}, "
+                f"response {id_text(f.response_id, f.extended)}"
+                for f in found
+            ]
+            name, ok = QInputDialog.getItem(
+                self, "Find XCP slaves", "Several slaves answered:", names, 0, False
+            )
+            if not ok:
+                return
+            chosen = found[names.index(name)]
+        self.use_found(chosen)
+
+    def use_found(self, found) -> None:
+        """A found slave's identifiers in the boxes, typed rather than the A2L's."""
+        self.from_a2l.setChecked(False)
+        self.cmd_id.setText(id_text(found.command_id, found.extended))
+        self.res_id.setText(id_text(found.response_id, found.extended))
 
     def _a2l_ids(self):
         """The identifiers the A2L gives, where it gives them and they are this engine's."""

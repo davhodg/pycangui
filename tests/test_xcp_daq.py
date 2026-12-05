@@ -327,3 +327,68 @@ def test_an_events_time_unit_is_its_low_four_bits():
     # 10 of unit 6 (a millisecond), with the high four bits not the unit's.
     answer = bytes([0xFF, 0x04, 1, 0, 10, 0xF6, 0])
     assert daq.parse_event_info(0, answer).period == pytest.approx(0.010)
+
+
+# --- address extensions, alignment, list direction, event limits ----------------------------------
+def test_the_key_byte_says_how_extensions_may_mix():
+    answer = bytes([0xFF, 1, 8, 0, 0, 0, 0, daq.EXTENSION_DAQ << 4])
+    assert daq.parse_processor(answer, False).address_extension == daq.EXTENSION_DAQ
+
+
+def test_an_odt_of_one_extension_takes_no_entry_of_another():
+    processor = Processor(dynamic=True, max_daq=8, address_extension=daq.EXTENSION_ODT)
+    measured = [Measured("a", 0, 2, 0, extension=0), Measured("b", 0, 2, 0, extension=1)]
+    the_plan = daq.plan(measured, processor, 8)
+    assert keys(the_plan) == [[["a"], ["b"]]]
+
+
+def test_a_list_of_one_extension_has_a_list_for_each():
+    processor = Processor(dynamic=True, max_daq=8, address_extension=daq.EXTENSION_DAQ)
+    measured = [Measured("a", 0, 2, 0, extension=0), Measured("b", 0, 2, 0, extension=1)]
+    the_plan = daq.plan(measured, processor, 8)
+    assert keys(the_plan) == [[["a"]], [["b"]]]
+    assert {d.event for d in the_plan.lists} == {0}
+
+
+def test_extensions_mix_freely_where_the_slave_allows():
+    measured = [Measured("a", 0, 2, 0, extension=0), Measured("b", 0, 2, 0, extension=1)]
+    assert keys(daq.plan(measured, DYNAMIC, 8)) == [[["a", "b"]]]
+
+
+def test_an_entry_off_the_granularity_is_refused():
+    processor = Processor(dynamic=True, max_daq=8, entry_granularity=2)
+    the_plan = daq.plan([Measured("odd", 0x101, 2, 0), Measured("even", 0x102, 2, 0)], processor, 8)
+    assert [key for key, _why in the_plan.refused] == ["odd"]
+    assert keys(the_plan) == [[["even"]]]
+
+
+def test_a_stimulation_list_is_not_used_for_daq():
+    stim = bytes([0xFF, daq.LIST_STIM, 4, 4, 0, 0])
+    assert not daq.parse_list_info(0, stim, False).daq
+    assert daq.parse_list_info(0, bytes([0xFF, daq.LIST_DAQ, 4, 4, 0, 0]), False).daq
+    lists = [StaticList(0, 4, 4, daq=False), StaticList(1, 4, 4)]
+    the_plan = daq.plan([Measured("a", 0, 2, 0)], STATIC, 8, static_lists=lists)
+    assert [d.number for d in the_plan.lists] == [1]
+
+
+def test_an_event_takes_no_more_lists_than_it_says():
+    events = [daq.Event(0, max_lists=1), daq.Event(1, max_lists=0)]
+    measured = [
+        Measured("every", 0, 2, 0),
+        Measured("fifth", 0, 2, 0, prescaler=5),
+        Measured("never", 0, 2, 1),
+    ]
+    the_plan = daq.plan(measured, DYNAMIC, 8, events=events)
+    assert keys(the_plan) == [[["every"]]]
+    assert {key for key, _why in the_plan.refused} == {"fifth", "never"}
+
+
+def test_an_event_without_a_limit_takes_any_number():
+    events = [daq.Event(0)]
+    measured = [Measured("every", 0, 2, 0), Measured("fifth", 0, 2, 0, prescaler=5)]
+    assert len(daq.plan(measured, DYNAMIC, 8, events=events).lists) == 2
+
+
+def test_an_events_limit_is_read():
+    answer = bytes([0xFF, 0x04, 2, 0, 10, 6, 0])
+    assert daq.parse_event_info(0, answer).max_lists == 2
