@@ -118,6 +118,7 @@ Without it pycangui stops as it starts, with a message about the *xcb* platform 
 | System | Tested with |
 |---|---|
 | Windows 10 or 11, x86-64 | Python 3.12 to 3.15 |
+| Windows 10 or 11, x86-64, with the installer | its own Python 3.14: nothing else to install |
 | Linux, x86-64 | Python 3.12 to 3.15 |
 | Linux, ARM64 (glibc 2.39 or later: Ubuntu 24.04, Debian 13, Raspberry Pi OS trixie) | Python 3.14 |
 | macOS, Apple silicon or Intel | Python 3.14 |
