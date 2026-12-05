@@ -2279,6 +2279,7 @@ def _daq_processor(module: _Block) -> tuple[Processor | None, list[StaticList]]:
             id_field=ID_FIELDS.get(str(words[6]), 0),
             address_extension=ADDRESS_EXTENSIONS.get(str(words[5]), 0),
             prescaler=daq.has("PRESCALER_SUPPORTED"),
+            resume=daq.has("RESUME_SUPPORTED"),
             max_entry_size=max_entry or 255,
             entry_granularity=ENTRY_GRANULARITIES.get(str(words[7]), 1),
             overload_msb=words[9] == "OVERLOAD_INDICATION_PID",

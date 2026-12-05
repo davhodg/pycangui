@@ -66,6 +66,7 @@ measurements out where your A2L says they are.
 
 from __future__ import annotations
 
+import copy
 import math
 import struct
 import time
@@ -163,13 +164,20 @@ ERR_DAQ_CONFIG = 0x2A
 EVENT = 0xFD
 EV_STORE_CAL = 0x03
 EV_ECU_STATE_CHANGE = 0x0C
+EV_RESUME_MODE = 0x00
+EV_CLEAR_DAQ = 0x01
+EV_STORE_DAQ = 0x02
 
 #: GET_STATUS's session bits, and SET_REQUEST's.
 SESSION_STORE_CAL = 0x01
 SESSION_CAL_LOST = 0x02
 SESSION_DAQ_LOST = 0x10
 SESSION_DAQ_RUNNING = 0x40
+SESSION_RESUME = 0x80
 REQUEST_STORE_CAL = 0x01
+REQUEST_STORE_DAQ_NO_RESUME = 0x02
+REQUEST_STORE_DAQ_RESUME = 0x04
+REQUEST_CLEAR_DAQ = 0x08
 REQUEST_CLEAR_CAL_LOST = 0x10
 REQUEST_CLEAR_DAQ_LOST = 0x20
 #: How long storing the calibration takes.
@@ -389,6 +397,39 @@ def start(node, *, ctx):
     node.state.daq_dynamic = DAQ_DYNAMIC
     _free_daq(node)
     node.state.started = time.monotonic()
+    #: The DAQ lists stored in the non-volatile memory, or None: the
+    #: session configuration ID, whether they start at power-up, and the
+    #: lists themselves. And whether lists started so are running.
+    node.state.stored_daq = None
+    node.state.resumed = False
+
+
+def power_up(node) -> None:
+    """The ECU is switched off and on again. The session and any lists the
+    master made are gone; lists stored are set up again, and those stored to
+    resume are started, with EV_RESUME_MODE saying which configuration they
+    are, before any master has connected."""
+    node.state.connected = False
+    node.state.unlocked = 0
+    node.state.lost = 0
+    node.state.resumed = False
+    _free_daq(node)
+    stored = node.state.stored_daq
+    if stored is None:
+        return
+    for number, daq in copy.deepcopy(stored["lists"]).items():
+        node.state.daq[number] = daq
+    node.state.daq_allocated = True
+    if stored["resume"]:
+        for number in stored["lists"]:
+            node.state.daq[number]["running"] = True
+        node.state.resumed = True
+        node.send(
+            RESPONSE_ID,
+            bytes([EVENT, EV_RESUME_MODE])
+            + struct.pack("<H", stored["id"])
+            + struct.pack("<I", _ticks(node)),
+        )
 
 
 def end_session(node) -> None:
@@ -419,24 +460,47 @@ def _session(node) -> bytes | list[bytes]:
     flags = node.state.lost
     flags |= SESSION_STORE_CAL if node.state.store_due is not None else 0
     flags |= SESSION_DAQ_RUNNING if any(d["running"] for d in node.state.daq.values()) else 0
+    flags |= SESSION_RESUME if node.state.resumed else 0
     locked = node.state.protected & ~node.state.unlocked
-    status = bytes([POSITIVE, flags, locked, 0x00, 0x00, 0x00])
+    stored = node.state.stored_daq
+    config = struct.pack("<H", stored["id"] if stored else 0)
+    status = bytes([POSITIVE, flags, locked, 0x00]) + config
     return [bytes([EVENT, EV_STORE_CAL]), status] if done else status
 
 
-def _request(node, data: bytes) -> bytes:
-    """SET_REQUEST: store the calibration, or clear a lost-setup bit. The DAQ
-    lists cannot be stored."""
+def _request(node, data: bytes) -> bytes | list[bytes]:
+    """SET_REQUEST: store the calibration, store the selected DAQ lists with
+    the configuration ID or clear those stored, or clear a lost-setup bit.
+    Storing the lists is done at once, and the event sent after the answer."""
     mode = data[1] if len(data) > 1 else 0
-    if mode & ~(REQUEST_STORE_CAL | REQUEST_CLEAR_CAL_LOST | REQUEST_CLEAR_DAQ_LOST):
+    if mode & 0xC0 or (mode & REQUEST_STORE_DAQ_NO_RESUME and mode & REQUEST_STORE_DAQ_RESUME):
         return bytes([ERROR, ERR_OUT_OF_RANGE])
+    events = []
+    if mode & (REQUEST_STORE_DAQ_NO_RESUME | REQUEST_STORE_DAQ_RESUME):
+        chosen = {n: d for n, d in node.state.daq.items() if d["selected"]}
+        if not chosen or len(data) < 4:
+            return bytes([ERROR, ERR_DAQ_CONFIG])
+        kept = copy.deepcopy(chosen)
+        for daq in chosen.values():
+            daq["selected"] = False
+        for daq in kept.values():
+            daq["selected"] = daq["running"] = False
+        node.state.stored_daq = {
+            "id": _word(data, 2),
+            "resume": bool(mode & REQUEST_STORE_DAQ_RESUME),
+            "lists": kept,
+        }
+        events.append(bytes([EVENT, EV_STORE_DAQ]))
+    if mode & REQUEST_CLEAR_DAQ:
+        node.state.stored_daq = None
+        events.append(bytes([EVENT, EV_CLEAR_DAQ]))
     if mode & REQUEST_CLEAR_CAL_LOST:
         node.state.lost &= ~SESSION_CAL_LOST
     if mode & REQUEST_CLEAR_DAQ_LOST:
         node.state.lost &= ~SESSION_DAQ_LOST
     if mode & REQUEST_STORE_CAL:
         node.state.store_due = time.monotonic() + STORE_TIME
-    return bytes([POSITIVE])
+    return [bytes([POSITIVE]), *events] if events else bytes([POSITIVE])
 
 
 def _free_daq(node) -> None:
@@ -565,6 +629,7 @@ def _handle(node, data: bytes) -> bytes | list[bytes] | None:
 
     if command == DISCONNECT:
         node.state.connected = False
+        node.state.resumed = False
         for daq in node.state.daq.values():  # a master gone measures nothing
             daq["running"] = daq["selected"] = False
         return bytes([POSITIVE])
@@ -690,8 +755,8 @@ def _daq(node, command: int, data: bytes) -> bytes:
         return bytes([ERROR, ERR_ACCESS_LOCKED])
     if command == GET_DAQ_PROCESSOR_INFO:
         dynamic = node.state.daq_dynamic
-        # Dynamic or not; prescalers; timestamps.
-        properties = (0x01 if dynamic else 0x00) | 0x02 | 0x10
+        # Dynamic or not; prescalers; resume mode; timestamps.
+        properties = (0x01 if dynamic else 0x00) | 0x02 | 0x04 | 0x10
         max_daq = MIN_DAQ + MAX_DAQ_DYNAMIC if dynamic else len(STATIC_LISTS)
         # MAX_DAQ, MAX_EVENT_CHANNEL, MIN_DAQ (the predefined lists), and the
         # key byte: absolute ODT numbers, one byte of PID.
@@ -733,6 +798,8 @@ def _daq(node, command: int, data: bytes) -> bytes:
 
     if command == START_STOP_SYNCH:
         mode = data[1]
+        if mode == 0:
+            node.state.resumed = False
         for daq in lists.values():
             if mode == 0:  # stop every list
                 daq["running"] = daq["selected"] = False

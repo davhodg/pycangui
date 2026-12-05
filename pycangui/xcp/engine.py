@@ -78,10 +78,15 @@ from pycangui.xcp import (
     PID_EV,
     PID_RES,
     PID_SERV,
+    REQUEST_CLEAR_DAQ,
     REQUEST_STORE_CAL,
+    REQUEST_STORE_DAQ_NO_RESUME,
+    REQUEST_STORE_DAQ_RESUME,
     RESOURCE_DAQ,
     RESOURCE_PGM,
+    SESSION_CLEAR_DAQ,
     SESSION_STORE_CAL,
+    SESSION_STORE_DAQ,
     VERIFY_RUN,
     VERIFY_VALUE,
     CalPage,
@@ -502,6 +507,23 @@ class XcpEngine(ABC):
     def daq_stop(self) -> None:
         """Stop every list."""
         raise UnsupportedError(f"this {self.protocol} engine cannot run DAQ lists")
+
+    def store_daq(
+        self, numbers: list[int], resume: bool, config_id: int, wait: float = LONG_TIMEOUT
+    ) -> None:
+        """Optional: have the slave store lists ``numbers``, set up already,
+        with ``config_id``; with ``resume`` it starts them itself at power-up."""
+        raise UnsupportedError(f"{self.protocol} cannot store DAQ lists")
+
+    def clear_stored_daq(self, wait: float = LONG_TIMEOUT) -> None:
+        """Optional: have the slave clear the DAQ lists stored in it."""
+        raise UnsupportedError(f"{self.protocol} cannot store DAQ lists")
+
+    def daq_start_stored(self, plan: daq.Plan, start: bool = True) -> dict[int, int] | None:
+        """Optional: start the lists the slave has stored, as they are, which
+        ``plan`` describes, and returns each list's first PID; or, without
+        ``start``, lists it started itself only listened for, and None."""
+        raise UnsupportedError(f"{self.protocol} cannot store DAQ lists")
 
     def owns_frame(self, frame: Frame) -> str | None:
         """Optional: label a frame for the trace ("XCP cmd" / "XCP resp")."""
@@ -1074,11 +1096,7 @@ class NativeCanEngine(XcpEngine):
         """SET_REQUEST to store, then GET_STATUS until the slave has cleared
         the request, which it does once its calibration is saved."""
         self.set_request(REQUEST_STORE_CAL)
-        deadline = time.monotonic() + wait
-        while self.session().flags & SESSION_STORE_CAL:
-            if time.monotonic() > deadline:
-                raise TimeoutError
-            time.sleep(STORE_POLL)
+        self._until_cleared(SESSION_STORE_CAL, wait)
 
     def set_freeze(self, segment: int, on: bool) -> None:
         self.command(CMD_SET_SEGMENT_MODE, bytes([PAG_FREEZE if on else 0, segment]))
@@ -1390,11 +1408,7 @@ class NativeCanEngine(XcpEngine):
             every = bytes([min(max(each.prescaler, 1), 0xFF), 0])
             payload = bytes([mode]) + word(each.number) + word(each.event) + every
             self.command(daq.CMD_SET_DAQ_LIST_MODE, payload)
-        first_pids = {}
-        for each in plan.lists:
-            select = bytes([daq.SELECT]) + word(each.number)
-            answer = self.command(daq.CMD_START_STOP_DAQ_LIST, select)
-            first_pids[each.number] = answer[0] if answer else 0
+        first_pids = self._select([each.number for each in plan.lists])
         self._listen_for(plan)
         if plan.lists:
             self.command(daq.CMD_START_STOP_SYNCH, bytes([daq.SYNCH_START_SELECTED]))
@@ -1402,6 +1416,49 @@ class NativeCanEngine(XcpEngine):
 
     def daq_stop(self) -> None:
         self.command(daq.CMD_START_STOP_SYNCH, bytes([daq.SYNCH_STOP_ALL]))
+
+    def _select(self, numbers: list[int]) -> dict[int, int]:
+        first_pids = {}
+        for number in numbers:
+            answer = self.command(
+                daq.CMD_START_STOP_DAQ_LIST, bytes([daq.SELECT]) + self._word(number)
+            )
+            first_pids[number] = answer[0] if answer else 0
+        return first_pids
+
+    def _until_cleared(self, flag: int, wait: float) -> None:
+        deadline = time.monotonic() + wait
+        while self.session().flags & flag:
+            if time.monotonic() > deadline:
+                raise TimeoutError
+            time.sleep(STORE_POLL)
+
+    def store_daq(
+        self, numbers: list[int], resume: bool, config_id: int, wait: float = LONG_TIMEOUT
+    ) -> None:
+        """The lists selected, since the slave stores those, then SET_REQUEST
+        with the configuration ID, and GET_STATUS until the slave has done.
+        Starting the lists cleared their selection."""
+        self._select(numbers)
+        mode = REQUEST_STORE_DAQ_RESUME if resume else REQUEST_STORE_DAQ_NO_RESUME
+        self.set_request(mode, config_id)
+        self._until_cleared(SESSION_STORE_DAQ, wait)
+
+    def clear_stored_daq(self, wait: float = LONG_TIMEOUT) -> None:
+        self.set_request(REQUEST_CLEAR_DAQ)
+        self._until_cleared(SESSION_CLEAR_DAQ, wait)
+
+    def daq_start_stored(self, plan: daq.Plan, start: bool = True) -> dict[int, int] | None:
+        """Stored lists are set up already, mode and event too: selected and
+        started, nothing written. Lists the slave is sending are left alone."""
+        if not start:
+            self._listen_for(plan)
+            return None
+        first_pids = self._select([each.number for each in plan.lists])
+        self._listen_for(plan)
+        if plan.lists:
+            self.command(daq.CMD_START_STOP_SYNCH, bytes([daq.SYNCH_START_SELECTED]))
+        return first_pids
 
     def _listen_for(self, plan: daq.Plan) -> None:
         """The identifiers the lists come on: the A2L's, and each list's own as

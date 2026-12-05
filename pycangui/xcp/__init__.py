@@ -86,6 +86,11 @@ SESSION_DAQ_RUNNING = 0x40
 SESSION_RESUME = 0x80  # sending DAQ lists stored in it, from power-up
 #: SET_REQUEST's mode bits.
 REQUEST_STORE_CAL = 0x01
+#: Store the selected DAQ lists, to be started at power-up (resume) or not.
+REQUEST_STORE_DAQ_NO_RESUME = 0x02
+REQUEST_STORE_DAQ_RESUME = 0x04
+#: Clear the DAQ lists stored in the slave.
+REQUEST_CLEAR_DAQ = 0x08
 REQUEST_CLEAR_CAL_LOST = 0x10
 REQUEST_CLEAR_DAQ_LOST = 0x20
 
@@ -95,6 +100,11 @@ PID_EV = 0xFD  # an event packet
 #: The event a slave sends to say a command is taking a while, and to wait.
 EV_CMD_PENDING = 0x05
 EV_STORE_CAL = 0x03
+#: Sent at power-up by a slave starting the DAQ lists stored in it: the
+#: session configuration ID they were stored with follows.
+EV_RESUME_MODE = 0x00
+EV_CLEAR_DAQ = 0x01
+EV_STORE_DAQ = 0x02
 EV_SESSION_TERMINATED = 0x07
 EV_ECU_STATE_CHANGE = 0x0C
 #: A service request: the slave asks to be reset, or sends some text.

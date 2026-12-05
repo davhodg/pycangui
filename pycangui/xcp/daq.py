@@ -34,7 +34,9 @@ single entry may take several entries in the same ODT, which is sent whole.
 
 from __future__ import annotations
 
+import json
 import struct
+import zlib
 from dataclasses import dataclass, field, replace
 
 # Commands, from the ASAM XCP standard.
@@ -61,6 +63,8 @@ LAST_DTO_PID = 0xFB
 #: GET_DAQ_PROCESSOR_INFO's DAQ_PROPERTIES.
 PROPERTY_DYNAMIC = 0x01
 PROPERTY_PRESCALER = 0x02
+#: The slave can store DAQ lists and start them itself at power-up.
+PROPERTY_RESUME = 0x04
 PROPERTY_TIMESTAMP = 0x10
 PROPERTY_PID_OFF = 0x20
 #: The slave says it lost a cycle by setting the top bit of the next packet's
@@ -164,6 +168,8 @@ class Processor:
     #: EXTENSION_FREE, or every entry of an ODT (EXTENSION_ODT) or of a list
     #: (EXTENSION_DAQ) with the same address extension.
     address_extension: int = EXTENSION_FREE
+    #: The slave can start DAQ lists stored in it at power-up (resume mode).
+    resume: bool = False
 
     @property
     def step(self) -> int:
@@ -196,6 +202,7 @@ def parse_processor(data: bytes, big_endian: bool) -> Processor:
         id_field=(data[7] >> 6) & 0x03,
         address_extension=(data[7] >> 4) & 0x03,
         prescaler=bool(properties & PROPERTY_PRESCALER),
+        resume=bool(properties & PROPERTY_RESUME),
         overload_msb=bool(properties & PROPERTY_OVERLOAD_MSB),
         # Said here whether the slave timestamps at all; the resolution
         # answer says how, and is only asked for then.
@@ -356,6 +363,67 @@ class Plan:
 
     def odt_count(self) -> int:
         return sum(len(daq.odts) for daq in self.lists)
+
+
+def plan_to_dict(the_plan: Plan) -> dict:
+    """The plan as plain data, to be kept with lists stored in a slave."""
+    return {
+        "dynamic": the_plan.dynamic,
+        "lists": [
+            {
+                "number": each.number,
+                "event": each.event,
+                "timestamp": each.timestamp,
+                "prescaler": each.prescaler,
+                "predefined": each.predefined,
+                "odts": [
+                    {
+                        "entries": [
+                            [e.address, e.size, e.extension, e.bit_offset] for e in odt.entries
+                        ],
+                        "slots": [list(slot) for slot in odt.slots],
+                        "used": odt.used,
+                    }
+                    for odt in each.odts
+                ],
+            }
+            for each in the_plan.lists
+        ],
+    }
+
+
+def plan_from_dict(data: dict) -> Plan:
+    """The plan plan_to_dict made the data from."""
+    return Plan(
+        lists=[
+            DaqList(
+                number=int(each["number"]),
+                event=int(each["event"]),
+                timestamp=bool(each["timestamp"]),
+                prescaler=int(each["prescaler"]),
+                predefined=bool(each["predefined"]),
+                odts=[
+                    Odt(
+                        entries=[Entry(*map(int, e)) for e in odt["entries"]],
+                        slots=[(str(k), int(o), int(s)) for k, o, s in odt["slots"]],
+                        used=int(odt["used"]),
+                    )
+                    for odt in each["odts"]
+                ],
+            )
+            for each in data["lists"]
+        ],
+        refused=[],
+        dynamic=bool(data["dynamic"]),
+    )
+
+
+def config_id(the_plan: Plan) -> int:
+    """The session configuration ID for lists stored in a slave: a 16-bit
+    sum of the plan, never 0, which a slave says when it has none stored."""
+    text = json.dumps(plan_to_dict(the_plan), sort_keys=True, separators=(",", ":"))
+    crc = zlib.crc32(text.encode())
+    return ((crc >> 16) ^ crc) & 0xFFFF or 1
 
 
 def _entries_of(item: Measured, processor: Processor) -> list[Entry]:

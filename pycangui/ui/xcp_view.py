@@ -455,6 +455,37 @@ class XcpView(QWidget):
             "them into the signal hub, where they can be plotted."
         )
         read_btn.clicked.connect(self._read_selected)
+        # Storing the DAQ lists the ECU is sending in the slave, to be taken
+        # up on connecting again, or sent by the slave from power-up. XCP only.
+        self.daq_btn = QPushButton("DAQ")
+        self.daq_btn.setToolTip(
+            "Have the slave keep the DAQ lists it is sending, in its own\n"
+            "memory, and take them up again on connecting."
+        )
+        daq_menu = QMenu(self.daq_btn)
+        daq_menu.setToolTipsVisible(True)
+        self.store_daq_action = icons.beside(daq_menu.addAction("Store in the slave"), icons.SAVE)
+        self.store_daq_action.setToolTip(
+            "Store the lists the ECU is sending. Connecting again starts them\n"
+            "as they are, with the same values ticked, nothing set up afresh."
+        )
+        self.store_daq_action.triggered.connect(lambda _checked=False: manager.store_daq(False))
+        self.resume_daq_action = icons.beside(
+            daq_menu.addAction("Store and start at power-up"), icons.START
+        )
+        self.resume_daq_action.setToolTip(
+            "Store the lists, and have the slave start them itself whenever it\n"
+            "powers up, before anything connects: resume mode. Only for a\n"
+            "slave that says it can."
+        )
+        self.resume_daq_action.triggered.connect(lambda _checked=False: manager.store_daq(True))
+        self.clear_daq_action = icons.beside(daq_menu.addAction("Clear stored"), icons.CLEAR)
+        self.clear_daq_action.setToolTip("Have the slave forget the DAQ lists stored in it.")
+        self.clear_daq_action.triggered.connect(lambda _checked=False: manager.clear_stored_daq())
+        daq_menu.aboutToShow.connect(self._daq_menu_shown)
+        self.daq_btn.setMenu(daq_menu)
+        manager.connected.connect(lambda _on: self._show_daq_btn())
+        manager.daq_resumed.connect(self._on_daq_resumed)
         # An A2L from a real ECU runs to hundreds of parameters, and the one
         # wanted is known by name or by address. Same shape as the CANopen
         # pane's object filter, because it is the same problem.
@@ -547,6 +578,7 @@ class XcpView(QWidget):
         row.addWidget(self.search, 1)
         row.addWidget(self.plotted_only)
         row.addWidget(read_btn)
+        row.addWidget(self.daq_btn)
 
         self.output = QPlainTextEdit()
         self.output.setReadOnly(True)
@@ -627,6 +659,8 @@ class XcpView(QWidget):
         self.find_btn.setVisible(self.manager.protocol == "XCP")
         if hasattr(self, "ask_menu"):
             self._show_get_id()
+        if hasattr(self, "daq_btn"):
+            self._show_daq_btn()
         if hasattr(self, "from_a2l"):
             self._whose_ids()  # the A2L's are XCP's, and no use to a CCP engine
 
@@ -769,6 +803,31 @@ class XcpView(QWidget):
         self.page_label.setVisible(bool(active))
         if active:
             self.page_label.setText(f"Page: {self.manager.pages_on()}")
+
+    def _show_daq_btn(self) -> None:
+        """The DAQ menu: for a slave that can store, once connected."""
+        self.daq_btn.setVisible(self.manager.can_store)
+        self.daq_btn.setEnabled(self.manager.is_connected)
+
+    def _daq_menu_shown(self) -> None:
+        running = self.manager.daq_running
+        self.store_daq_action.setEnabled(running)
+        self.resume_daq_action.setEnabled(running and self.manager.can_resume)
+        self.clear_daq_action.setEnabled(self.manager.is_connected)
+
+    @Slot(object)
+    def _on_daq_resumed(self, names) -> None:
+        """Lists stored in the slave taken up: what they measure ticked, as
+        the manager has it already, with the events they are on."""
+        was_updating, self._updating = self._updating, True
+        for name in names:
+            item = self._items.get(name)
+            if item is not None:
+                item.setCheckState(5, Qt.Checked)
+                item.setText(RATE_COLUMN, self._rate_text(name))
+        self._updating = was_updating
+        if self.plotted_only.isChecked():
+            self._apply_filter()
 
     def _show_get_id(self) -> None:
         """GET_ID's menu items: for an XCP slave, once connected."""

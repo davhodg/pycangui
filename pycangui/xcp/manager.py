@@ -70,6 +70,10 @@ DEFAULT_COMPONENT = "xcp-builtin"
 
 #: Where each measurement's chosen rate is kept: its event, or None for polled.
 RATES_KEY = "xcp.rates"
+#: The DAQ lists last stored in a slave: the configuration ID, what was
+#: ticked and on which events, the plan, each list's first PID, and whether
+#: they start at power-up. Kept to take the lists up again on connecting.
+STORED_KEY = "xcp.daq.stored"
 #: The prescalers offered on each event, where the slave has them: every
 #: second, fifth and tenth time. One giving another event's period is left out.
 PRESCALERS = (2, 5, 10)
@@ -164,6 +168,12 @@ class XcpManager(QObject):
     slaves_found = Signal(object)
     #: The slave's flash sectors, as areas for the Transfer tab.
     sectors_found = Signal(object)
+    #: DAQ lists stored in the slave, taken up on connecting: the names they
+    #: measure, for the view to tick.
+    daq_resumed = Signal(object)
+    #: From the worker: stored lists to take up, and what to keep of a store.
+    _take_up = Signal(object)
+    _keep_stored = Signal(object)
     #: Where the A2L uploaded from the slave was saved.
     a2l_fetched = Signal(str)
 
@@ -208,6 +218,9 @@ class XcpManager(QObject):
         self._daq_names: set[str] = set()
         self._daq_params: dict[str, Parameter] = {}
         self._daq_key: tuple | None = None
+        #: The plan the running lists follow, and their first PIDs.
+        self._daq_plan: daqs.Plan | None = None
+        self._daq_first: dict[int, int] = {}
         #: Each list's offset from the ECU's clock to pycangui's, and when it was.
         self._clock: dict[int, tuple[float, float]] = {}
         self._shown_at: dict[str, float] = {}
@@ -215,6 +228,8 @@ class XcpManager(QObject):
         self._daq_timer.timeout.connect(self._rebuild_daq)
         self._daq_wanted.connect(self._daq_timer.start)
         self._session_over.connect(self._on_session_over)
+        self._take_up.connect(self._on_take_up)
+        self._keep_stored.connect(self._on_keep_stored)
         #: Packets flagged after a lost DAQ cycle: how many were said, and when.
         self._overloads_said = (0, 0.0)
         #: The most bytes the slave sums at once, from its own refusal.
@@ -1467,9 +1482,114 @@ class XcpManager(QObject):
             return f"DAQ not available: {exc or type(exc).__name__}"
         self._processor, self._static_lists, self._slave_events = processor, static, events
         self.events_known.emit(self.events)
-        self._daq_wanted.emit()
         kind = "dynamic" if processor.dynamic else f"static, {processor.max_daq} lists"
-        return f"DAQ {kind}, {len(self.events)} events{unlocked}"
+        said = f"DAQ {kind}, {len(self.events)} events{unlocked}"
+        if self.engine.can_store:
+            try:
+                stored = self._stored_lists()
+            except (XcpError, TimeoutError, UnsupportedError) as exc:
+                stored = f"stored DAQ lists not taken up: {exc or type(exc).__name__}"
+            said += f"; {stored}" if stored else ""
+        # After the lists are taken up, so that what is ticked matches them.
+        self._daq_wanted.emit()
+        return said
+
+    def _stored_lists(self) -> str:
+        """DAQ lists stored in the slave, on the worker: those pycangui
+        stored, by their configuration ID, taken up as they are; started
+        where the slave has not started them itself."""
+        session = self.engine.session()
+        if session is None or not session.config_id:
+            return ""
+        saved = self._ctx.settings.get(STORED_KEY)
+        if not isinstance(saved, dict) or saved.get("id") != session.config_id:
+            return f"the slave holds DAQ lists stored elsewhere (ID 0x{session.config_id:04X})"
+        plan = daqs.plan_from_dict(saved["plan"])
+        running = bool(session.flags & SESSION_DAQ_RUNNING)
+        first = self.engine.daq_start_stored(plan, start=not running)
+        if first is None:
+            first = {int(k): int(v) for k, v in saved["first"].items()}
+        self._take_up.emit((saved, plan, first))
+        names = {key for d in plan.lists for o in d.odts for key, *_ in o.slots}
+        how = "sent since power-up" if running else "started"
+        return f"DAQ lists stored in the slave taken up, {how}: {len(names)} measured"
+
+    def _on_take_up(self, found) -> None:
+        """Stored lists the slave is now sending, on the GUI thread: what they
+        measure ticked, on the events they are on, so that nothing is set up
+        afresh, and their packets read."""
+        saved, plan, first = found
+        if not self._connected or self.a2l is None or self._processor is None:
+            return
+        params = {}
+        for name, event, every in saved["key"]:
+            param = self.a2l.find(name)
+            if param is None:
+                return  # another A2L: left for the lists to be set up afresh
+            params[name] = param
+            self._rates[name] = event if every <= 1 else [event, every]
+        self._ctx.settings.set(RATES_KEY, dict(self._rates))
+        self._polled.update(params)
+        if not self._poll_timer.isActive():
+            self._poll_timer.start()
+        self._daq_key = tuple(tuple(k) for k in saved["key"])
+        self._daq_plan, self._daq_first = plan, first
+        self._daq_params = params
+        self._clock = {}
+        self._daq_names = {key for d in plan.lists for o in d.odts for key, *_ in o.slots}
+        self._decoder = daqs.Decoder(plan, self._processor, self.info.big_endian, first)
+        self.daq_resumed.emit(sorted(params))
+
+    @property
+    def can_resume(self) -> bool:
+        """Whether the slave can start stored DAQ lists itself at power-up."""
+        return self._processor is not None and self._processor.resume
+
+    @property
+    def daq_running(self) -> bool:
+        """Whether the ECU is sending lists pycangui set up."""
+        return bool(self._daq_names) and self._daq_plan is not None
+
+    def store_daq(self, resume: bool) -> None:
+        """Have the slave store the DAQ lists it is sending, with a
+        configuration ID made from them; with ``resume`` it starts them itself
+        at power-up. Connecting again takes them up."""
+
+        def fn() -> str:
+            plan, key, first = self._daq_plan, self._daq_key, dict(self._daq_first)
+            if not self.daq_running or plan is None or not key:
+                return f"{self.protocol}: no DAQ lists running to store"
+            config = daqs.config_id(plan)
+            self.engine.store_daq([d.number for d in plan.lists], resume, config)
+            self._keep_stored.emit(
+                {
+                    "id": config,
+                    "key": [list(k) for k in key],
+                    "plan": daqs.plan_to_dict(plan),
+                    "first": {str(k): v for k, v in first.items()},
+                    "resume": resume,
+                }
+            )
+            when = ", started by it at power-up" if resume else ""
+            return f"{self.protocol}: the slave has stored its DAQ lists{when} (ID 0x{config:04X})"
+
+        self._submit("Store DAQ", fn)
+
+    def clear_stored_daq(self) -> None:
+        """Have the slave clear the DAQ lists stored in it."""
+
+        def fn() -> str:
+            self.engine.clear_stored_daq()
+            self._keep_stored.emit(None)
+            return f"{self.protocol}: the slave has cleared its stored DAQ lists"
+
+        self._submit("Clear DAQ", fn)
+
+    def _on_keep_stored(self, stored) -> None:
+        if stored is None:
+            self._ctx.settings.remove(STORED_KEY)
+        else:
+            self._ctx.settings.set(STORED_KEY, stored)
 
     def _unlock_daq(self) -> str:
         """Seed and key for DAQ, where the slave protects it, as a transfer
@@ -1543,6 +1663,7 @@ class XcpManager(QObject):
                 self._daq_key, self._daq_names = None, set()
                 raise
             self._daq_params = params
+            self._daq_plan, self._daq_first = plan, first
             self._clock = {}
             self._daq_names = {key for d in plan.lists for o in d.odts for key, *_ in o.slots}
             self._decoder = daqs.Decoder(plan, processor, self.info.big_endian, first)

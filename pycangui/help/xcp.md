@@ -72,8 +72,9 @@ that changed state, say -- says so, and pycangui clears the flag, as XCP
 asks before the setup is made again. One that changes state while connected
 says so with an event, and pycangui asks again, reads the pages again and
 sets its DAQ lists up again. The log also says when the slave is still
-storing its calibration, or is already sending DAQ lists: stored in it, in
-its resume mode, which pycangui does not read.
+storing its calibration, or is already sending DAQ lists: those stored in
+it to start at power-up are taken up, if pycangui stored them (see
+*Stored lists* below).
 
 ### When the slave does not answer
 
@@ -237,6 +238,25 @@ sends is passed over. A list is used only where the slave says too that it is
 predefined: one of a dynamic slave's first lists, or a fixed list
 GET_DAQ_LIST_INFO marks so. The output says which predefined lists are in use.
 The demo XCP slave's list 0 is one, with EngineSpeed and BatteryVoltage in it.
+
+**Stored lists.** The **DAQ** button beside *Read selected* (XCP only) has
+the slave keep the lists it is sending in its own memory:
+
+- **Store in the slave** stores them. On connecting again they are started as
+  they are, nothing written to the slave, with the same measurements ticked on
+  the same events.
+- **Store and start at power-up** stores them for the slave to start by itself
+  every time it powers up, before anything connects (XCP's resume mode). On
+  connecting, pycangui reads what the slave is already sending, and leaves the
+  lists running. Offered only for a slave that says it can resume, in
+  GET_DAQ_PROCESSOR_INFO or with `RESUME_SUPPORTED` in the A2L.
+- **Clear stored** has the slave forget them.
+
+The lists are stored with a session configuration ID worked out from what is
+in them, and pycangui keeps the same ID with what it stored. GET_STATUS says
+which ID the slave holds: lists stored with another ID, by another tool or
+another set-up, are left alone, and set up afresh once something is ticked.
+The demo XCP slave can store its lists, and resume.
 
 Not done: stimulation (STIM).
 
