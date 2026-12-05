@@ -15,6 +15,7 @@ macOS, where one file may hold several processors (a universal binary).
 
 from __future__ import annotations
 
+import ctypes
 import platform
 import struct
 import sys
@@ -86,11 +87,49 @@ def host() -> str:
     return host_arch() or arch_of_platform(platform.machine())
 
 
+def _windows_native() -> str:
+    """The machine's own processor, from IsWow64Process2 (Windows 10 1709 on)."""
+    process, machine = ctypes.c_ushort(), ctypes.c_ushort()
+    kernel32 = ctypes.WinDLL("kernel32")
+    if not kernel32.IsWow64Process2(
+        kernel32.GetCurrentProcess(), ctypes.byref(process), ctypes.byref(machine)
+    ):
+        return ""
+    return _PE.get(machine.value, "")
+
+
+def _apple_silicon() -> bool:
+    """Whether this Mac is an ARM one, which it says even to a process under Rosetta."""
+    found = ctypes.c_int(0)
+    size = ctypes.c_size_t(ctypes.sizeof(found))
+    libc = ctypes.CDLL(None)
+    asked = libc.sysctlbyname(
+        b"hw.optional.arm64", ctypes.byref(found), ctypes.byref(size), None, 0
+    )
+    return asked == 0 and found.value == 1
+
+
+def native() -> str:
+    """The computer's own processor, which may not be the one this Python runs
+    as: an x64 Python, or the x64 Windows build of pycangui, runs emulated on
+    Windows on ARM, and an Intel Python under Rosetta on an ARM Mac. A separate
+    program is best built for this -- some libraries it needs are installed
+    for it alone: Npcap on Windows on ARM has ARM64 DLLs and no x64 ones."""
+    try:
+        if sys.platform == "win32":
+            return _windows_native() or host()
+        if sys.platform == "darwin" and _apple_silicon():
+            return ARM64
+    except (AttributeError, OSError):
+        pass
+    return host()
+
+
 def emulated() -> frozenset[str]:
     """Processors whose programs this computer runs by emulation: x86 and
     x86-64 on Windows on ARM, x86-64 under Rosetta on an ARM Mac. Only for a
     separate program -- a library has to match the process loading it."""
-    if host() != ARM64:
+    if native() != ARM64:
         return frozenset()
     if sys.platform == "win32":
         return frozenset({X86, X64})
@@ -113,7 +152,7 @@ def unfit(path: Path | str, *, program: bool = False) -> str:
     if system != host_system():
         return f"{name} is built for {system}, and this is {host_system()}"
     if program:
-        runs = {host()} | emulated()
+        runs = {native(), host()} | emulated()
         if not arches & runs:
             return f"{name} is built for {label(arches)}, and this computer runs {label(runs)}"
     elif host() not in arches:

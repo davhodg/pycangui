@@ -1438,6 +1438,7 @@ def arm_computer(monkeypatch):
     from pycangui.core import binaries
 
     monkeypatch.setattr(binaries, "host", lambda: binaries.ARM64)
+    monkeypatch.setattr(binaries, "native", lambda: binaries.ARM64)
     monkeypatch.setattr(binaries, "emulated", lambda: frozenset({binaries.X64}))
 
 
@@ -1487,6 +1488,7 @@ def test_a_program_only_for_another_machine_is_refused_before_it_is_run(tmp_path
     from pycangui.ui import plugin_helper
 
     monkeypatch.setattr(binaries, "host", lambda: binaries.ARM64)
+    monkeypatch.setattr(binaries, "native", lambda: binaries.ARM64)
     monkeypatch.setattr(binaries, "emulated", lambda: frozenset())
     built(tmp_path / "helper", binaries.X64)
     built(tmp_path / "helper-x86_64", binaries.X64)

@@ -71,13 +71,14 @@ _EMULATED_ORDER = (X64, X86)
 
 def candidates(path: Path) -> list[Path]:
     """The files that may be ``path`` on this computer, best first: named for
-    the processor it runs, then for one it emulates, then the bare name. On
-    Windows each is tried with ``.exe`` before without."""
+    the computer's own processor -- not Python's, which may be emulated --
+    then for one it emulates, then the bare name. On Windows each is tried
+    with ``.exe`` before without."""
     names = []
     if path.suffix in ("", ".exe"):
         stem = path.name[: -len(path.suffix)] if path.suffix else path.name
         emulated = [arch for arch in _EMULATED_ORDER if arch in binaries.emulated()]
-        for arch in [binaries.host(), *emulated]:
+        for arch in dict.fromkeys([binaries.native(), binaries.host(), *emulated]):
             names += [f"{stem}-{spelling}{path.suffix}" for spelling in SPELLINGS.get(arch, ())]
     names.append(path.name)
     found = []

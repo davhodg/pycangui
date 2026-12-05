@@ -103,6 +103,7 @@ def test_one_for_another_system_does_not_fit_whatever_its_processor(tmp_path):
 def test_a_program_this_computer_emulates_will_do_and_a_library_will_not(tmp_path, monkeypatch):
     """x64 on Windows on ARM: it runs as a program, but no ARM64 process loads it."""
     monkeypatch.setattr(binaries, "host", lambda: ARM64)
+    monkeypatch.setattr(binaries, "native", lambda: ARM64)
     monkeypatch.setattr(binaries, "emulated", lambda: frozenset({X64}))
     path = tmp_path / "x64"
     path.write_bytes(BUILDERS[binaries.host_system()](X64))
@@ -113,8 +114,22 @@ def test_a_program_this_computer_emulates_will_do_and_a_library_will_not(tmp_pat
 
 
 def test_only_an_arm_computer_emulates_anything(monkeypatch):
-    monkeypatch.setattr(binaries, "host", lambda: X64)
+    monkeypatch.setattr(binaries, "native", lambda: X64)
     assert binaries.emulated() == frozenset()
+
+
+def test_this_computers_own_processor_is_known():
+    assert binaries.native() in (X86, X64, ARM64)
+
+
+def test_an_emulated_python_still_runs_a_program_for_the_computers_own(tmp_path, monkeypatch):
+    """x64 pycangui on Windows on ARM: an ARM64 helper runs, and no ARM64 library loads."""
+    monkeypatch.setattr(binaries, "host", lambda: X64)
+    monkeypatch.setattr(binaries, "native", lambda: ARM64)
+    path = tmp_path / "arm64"
+    path.write_bytes(BUILDERS[binaries.host_system()](ARM64))
+    assert binaries.unfit(path, program=True) == ""
+    assert binaries.unfit(path)
 
 
 # --- a plugin's lib/ ----------------------------------------------------------------------------

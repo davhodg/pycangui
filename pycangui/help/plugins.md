@@ -159,8 +159,9 @@ C, a server for another tool -- can be a program in the plugin's folder that
   file runs with pycangui's Python, which the Windows build does not have.
 - A compiled program is built for one processor. A plugin made for several carries one of
   each, named for it -- `bin/my_helper-x86_64` and `bin/my_helper-arm64`, with `.exe` on
-  Windows -- and `app.helper("bin/my_helper")` takes the one this computer runs, falling
-  back to the bare name. `amd64` and `x64`, and `aarch64`, are taken as well. Where there
+  Windows -- and `app.helper("bin/my_helper")` takes the one for the computer's own
+  processor, even where pycangui itself runs emulated, as the x64 Windows build does on
+  Windows on ARM; then the bare name. `amd64` and `x64`, and `aarch64`, are taken as well. Where there
   is none for this processor, one the computer emulates will do: x86-64 on Windows on ARM,
   and under Rosetta on an ARM Mac. One built for another machine is refused with
   `ValueError`, saying what it is built for (API 4).
