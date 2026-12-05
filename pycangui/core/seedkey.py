@@ -515,12 +515,17 @@ def _ran(order: list[str], timeout: float) -> subprocess.CompletedProcess:
 
 def arch_of(python: Path | str, timeout: float = 10.0) -> str:
     """The processor an interpreter was built for, by asking it. "" if it
-    would not run."""
+    would not run. Its machine too, for a universal macOS Python, whose
+    platform names no processor."""
     try:
-        code = "import sysconfig;print(sysconfig.get_platform())"
-        return arch_of_platform(_ran([str(python), "-c", code], timeout).stdout)
+        code = "import platform,sysconfig;print(sysconfig.get_platform());print(platform.machine())"
+        said = _ran([str(python), "-c", code], timeout).stdout.split()
     except (OSError, subprocess.SubprocessError):
         return ""
+    for line in said:
+        if found := arch_of_platform(line):
+            return found
+    return ""
 
 
 def find_python(arch: str) -> str:

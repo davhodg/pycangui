@@ -762,3 +762,9 @@ def test_a_universal_macos_python_runs_as_the_machine_says(monkeypatch):
     assert seedkey.host_arch() == seedkey.ARM64
     monkeypatch.setattr(seedkey.platform, "machine", lambda: "x86_64")  # under Rosetta
     assert seedkey.host_arch() == seedkey.X64
+
+
+def test_a_universal_macos_python_asked_what_it_is_says_its_machine(monkeypatch):
+    said = SimpleNamespace(stdout="macosx-10.13-universal2\narm64\n")
+    monkeypatch.setattr(seedkey, "_ran", lambda *_a, **_k: said)
+    assert seedkey.arch_of("python3") == seedkey.ARM64
