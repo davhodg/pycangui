@@ -37,6 +37,7 @@ from pycangui.uds import images
 from pycangui.xcp import (
     DATATYPES,
     ERR_OUT_OF_RANGE,
+    EV_DAQ_OVERLOAD,
     EV_ECU_STATE_CHANGE,
     EV_SESSION_TERMINATED,
     ID_A2L_FILE,
@@ -232,6 +233,8 @@ class XcpManager(QObject):
         self._keep_stored.connect(self._on_keep_stored)
         #: Packets flagged after a lost DAQ cycle: how many were said, and when.
         self._overloads_said = (0, 0.0)
+        #: DAQ cycles the slave said it lost with EV_DAQ_OVERLOAD.
+        self._overload_events = 0
         #: The most bytes the slave sums at once, from its own refusal.
         self._sum_most: int | None = None
         if (pause := getattr(ctx, "pause", None)) is not None:
@@ -385,6 +388,7 @@ class XcpManager(QObject):
             self.set_connected(True)
             self._sum_most = None
             self._overloads_said = (0, 0.0)
+            self._overload_events = 0
             order = "big-endian" if info.big_endian else "little-endian"
             elements = f", {info.granularity}-byte elements" if info.granularity > 1 else ""
             elements += f", {info.blocks}" if getattr(info, "blocks", "") else ""
@@ -512,6 +516,9 @@ class XcpManager(QObject):
         that changed state may have lost what pycangui set up: asked."""
         if code == EV_ECU_STATE_CHANGE and self._connected:
             self._submit("Status", self._recheck)
+        elif code == EV_DAQ_OVERLOAD:
+            self._overload_events += 1
+            self._say_overloads(self._lost_cycles())
         elif code == EV_SESSION_TERMINATED:
             self._session_over.emit()
 
@@ -873,8 +880,18 @@ class XcpManager(QObject):
             self._write_difference(param, raw)
             return
         if (mask := _mask(param)) is not None:
-            kept = int(self._read_raw(param)) & ~mask
-            raw = kept | ((round(raw) << _shift(mask)) & mask)
+            bits = (round(raw) << _shift(mask)) & mask
+            # In one step on the slave, where it can: nothing else that
+            # shares the value can change it between a read and a write.
+            size = DATATYPES[param.datatype][1]
+            if (modify := getattr(self.engine, "modify_bits", None)) is not None:
+                try:
+                    order = self._big_endian(param)
+                    modify(param.address, size, mask, bits, order, **_space(param))
+                    return
+                except UnsupportedError:
+                    pass
+            raw = (int(self._read_raw(param)) & ~mask) | bits
         data = encode_value(raw, param.datatype, self._big_endian(param))
         self.engine.write(param.address, data, **_space(param))
 
@@ -1680,6 +1697,11 @@ class XcpManager(QObject):
 
         self._submit("DAQ", start)
 
+    def _lost_cycles(self) -> int:
+        """The DAQ cycles the slave has said it lost, either way it says it."""
+        decoder = self._decoder
+        return self._overload_events + (decoder.overloads if decoder is not None else 0)
+
     def _say_overloads(self, count: int) -> None:
         """That the slave lost DAQ cycles, no more than once a second."""
         _said, when = self._overloads_said
@@ -1695,8 +1717,8 @@ class XcpManager(QObject):
         if decoder is None:
             return
         sample = decoder.decode(data)
-        if decoder.overloads != self._overloads_said[0]:
-            self._say_overloads(decoder.overloads)
+        if (lost := self._lost_cycles()) != self._overloads_said[0]:
+            self._say_overloads(lost)
         if sample is None:
             return
         when = at

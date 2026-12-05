@@ -111,6 +111,8 @@ SHORT_UPLOAD = 0xF4
 BUILD_CHECKSUM = 0xF3
 DOWNLOAD = 0xF0
 DOWNLOAD_NEXT = 0xEF
+SHORT_DOWNLOAD = 0xED
+MODIFY_BITS = 0xEC
 SET_CAL_PAGE = 0xEB
 GET_CAL_PAGE = 0xEA
 GET_PAG_PROCESSOR_INFO = 0xE9
@@ -167,6 +169,7 @@ EV_ECU_STATE_CHANGE = 0x0C
 EV_RESUME_MODE = 0x00
 EV_CLEAR_DAQ = 0x01
 EV_STORE_DAQ = 0x02
+EV_DAQ_OVERLOAD = 0x06
 
 #: GET_STATUS's session bits, and SET_REQUEST's.
 SESSION_STORE_CAL = 0x01
@@ -448,6 +451,21 @@ def ecu_state_change(node) -> None:
         node.send(RESPONSE_ID, bytes([EVENT, EV_ECU_STATE_CHANGE]))
 
 
+def daq_overload(node) -> None:
+    """The slave could not send a DAQ cycle in time, and says so with an event."""
+    if node.state.connected:
+        node.send(RESPONSE_ID, bytes([EVENT, EV_DAQ_OVERLOAD]))
+
+
+#: What the Simulated nodes dialog offers to do to the slave while it runs.
+ACTIONS = {
+    "Power cycle": power_up,
+    "Change ECU state": ecu_state_change,
+    "End the session": end_session,
+    "Lose a DAQ cycle": daq_overload,
+}
+
+
 def _session(node) -> bytes | list[bytes]:
     """GET_STATUS: the session, then which resources are still protected. A
     store that is due is finished first, and the event saying so sent."""
@@ -715,6 +733,9 @@ def _handle(node, data: bytes) -> bytes | list[bytes] | None:
             node.state.block = 0
             return bytes([ERROR, ERR_WRITE_PROTECTED])
         return _take(node, data, DOWNLOAD, lambda at, piece: _store(node, at, piece))
+
+    if command in (SHORT_DOWNLOAD, MODIFY_BITS):
+        return _write_at_once(node, command, data)
 
     if command == BUILD_CHECKSUM:
         size = struct.unpack("<I", data[4:8])[0]
@@ -1006,6 +1027,34 @@ def _paging(node, command: int, data: bytes) -> bytes:
     if target == REFERENCE:
         return bytes([ERROR, ERR_WRITE_PROTECTED])
     _keep(node, target, _page(node, source))
+    return bytes([POSITIVE])
+
+
+def _write_at_once(node, command: int, data: bytes) -> bytes:
+    """SHORT_DOWNLOAD, the address in the command; or MODIFY_BITS, which
+    clears and toggles bits of the 32-bit value at the MTA in one step: the
+    masks a word wide, moved up by the shift."""
+    if not node.state.unlocked & RESOURCE_CAL:
+        return bytes([ERROR, ERR_ACCESS_LOCKED])
+    if command == SHORT_DOWNLOAD:
+        count, at = data[1], struct.unpack_from("<I", data, 4)[0]
+        piece = data[8 : 8 + count]
+        if count > MAX_CTO - 8 or len(piece) < count:
+            return bytes([ERROR, ERR_OUT_OF_RANGE])
+    else:
+        at, piece = node.state.mta, bytes(4)
+    if at + len(piece) > len(node.state.memory):
+        return bytes([ERROR, ERR_OUT_OF_RANGE])
+    if node.state.xcp_page == REFERENCE and _in_segment(at, len(piece)):
+        return bytes([ERROR, ERR_WRITE_PROTECTED])
+    if command == SHORT_DOWNLOAD:
+        _store(node, at, piece)
+        node.state.mta = at + count
+        return bytes([POSITIVE])
+    shift, keep, toggle = data[1], _word(data, 2), _word(data, 4)
+    value = struct.unpack_from("<I", node.state.memory, at)[0]
+    value = ((value & ~((~keep & 0xFFFF) << shift)) ^ (toggle << shift)) & 0xFFFFFFFF
+    _store(node, at, struct.pack("<I", value))
     return bytes([POSITIVE])
 
 

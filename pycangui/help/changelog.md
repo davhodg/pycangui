@@ -24,6 +24,8 @@ since the last version, and comes out in the next one.
 - XCP: *Slave verifies* on the Transfer tab has the slave check what it was given with PROGRAM_VERIFY, against a value typed or the A2L's `PGM_VERIFY`.
 - XCP: a slave's predefined DAQ lists used, from what the A2L's `PREDEFINED` block says is in them; the demo slave has one.
 - XCP: DAQ lists stored in the slave, taken up again on connecting, or started by it from power-up (resume mode); the demo slave can.
+- XCP: a value with a bit mask written with MODIFY_BITS, in one step; SHORT_DOWNLOAD where a command has room, on CAN FD; lost cycles said with EV_DAQ_OVERLOAD counted.
+- Simulated nodes: a node file's `ACTIONS` offered under *Act* while it runs; the XCP slave can be power-cycled.
 - XCP: *From slave* on the Transfer tab reads the slave's flash sectors (GET_PGM_PROCESSOR_INFO, GET_SECTOR_INFO); a flash driver can be downloaded with PROGRAM_PREPARE; areas the A2L says are compressed or encrypted go with PROGRAM_FORMAT.
 - XCP: GET_ID of every kind under the *A2L* button, and the slave's own A2L uploaded and loaded.
 - XCP on CAN FD, from the A2L's `CAN_FD` block or bit 30 of its identifiers, and `CAN_ID_MASTER_INCREMENTAL`.

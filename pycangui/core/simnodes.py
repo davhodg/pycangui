@@ -34,6 +34,13 @@ core/pause.py). A simulated node stands for another device, so nothing about
 it is paused unless it chooses: ``node.paused`` says which, for a ``poll``
 that would rather stay quiet.
 
+A node file may also offer things to do to the device while it runs, named in
+``ACTIONS``: each a label and a function given just ``node``, run on the
+node's thread like everything else. The Simulated nodes dialog lists them
+under **Act** for a running node::
+
+    ACTIONS = {"Power cycle": power_cycle}
+
 **Each node runs on a thread of its own.**  It is a device on the bus, and a
 device does not answer late because the tool's window is busy redrawing a
 trace. All four functions of one node run on that node's thread, one at a
@@ -75,6 +82,8 @@ DEFAULT_RATE_HZ = 10.0
 FUNCTIONS = ("start", "poll", "on_frame", "stop")
 #: Called if a node file has it, and not enough by itself to make a node.
 OPTIONAL_FUNCTIONS = ("on_pause",)
+#: Where the functions a node file offers to do to its device are handed on.
+ACTIONS_KEY = "ACTIONS"
 
 #: Slower than this and polling is the wrong tool; faster and Python is the
 #: wrong language. Both ends are held to rather than warned about, because a
@@ -115,6 +124,13 @@ class _Pause:
     """On a node's queue, between the frames: pycangui paused, or going again."""
 
     paused: bool
+
+
+@dataclass(frozen=True)
+class _Action:
+    """On a node's queue, between the frames: one of its ACTIONS, by label."""
+
+    label: str
 
 
 class NodeError(RuntimeError):
@@ -220,6 +236,8 @@ class Node(QObject):
         #: Whether pycangui's own traffic is paused. Read it; on_pause is told.
         self.paused = False
 
+        #: What the node file offers to do to the device, by label: its ACTIONS.
+        self.actions: dict[str, Any] = dict(functions.pop(ACTIONS_KEY, {}) or {})
         self._functions = functions
         #: The application's channels this node stands on, by name. Used
         #: to learn what to open and never closed here: they belong to the
@@ -523,6 +541,9 @@ class Node(QObject):
             if isinstance(job, _Pause):
                 self._call("on_pause", job.paused)
                 continue
+            if isinstance(job, _Action):
+                self._act(job.label)
+                continue
             self._call("on_frame", job)
 
     def set_paused(self, on: bool) -> None:
@@ -533,6 +554,23 @@ class Node(QObject):
         self.paused = on
         if self._running and "on_pause" in self._functions:
             self._jobs.put(_Pause(on))
+
+    def act(self, label: str) -> None:
+        """Do one of the node's ACTIONS, on its own thread, between frames."""
+        if self._running and label in self.actions:
+            self._jobs.put(_Action(label))
+
+    def _act(self, label: str) -> None:
+        """One action run, and a failure said in the Event Log: the node goes on."""
+        try:
+            self.actions[label](self)
+        except Exception:
+            self.ctx.error(
+                f"Simulated node {self.name} raised in its action {label!r}:\n"
+                + traceback.format_exc()
+            )
+        else:
+            self.log(label)
 
     def _deliver(self, frame: can.Message) -> None:
         """A frame, from the reader's thread, on its way to the node's own."""
@@ -822,8 +860,12 @@ class SimulatedNodes(QObject):
             raise NodeError(f"{kind.label} failed to load:\n{traceback.format_exc()}") from exc
         finally:
             sys.dont_write_bytecode = saved
-        return {
+        found: dict[str, Any] = {
             name: fn
             for name in (*FUNCTIONS, *OPTIONAL_FUNCTIONS)
             if callable(fn := getattr(module, name, None))
         }
+        offered = getattr(module, ACTIONS_KEY, None)
+        if isinstance(offered, dict):
+            found[ACTIONS_KEY] = {str(k): fn for k, fn in offered.items() if callable(fn)}
+        return found

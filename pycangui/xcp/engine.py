@@ -42,6 +42,7 @@ from pycangui.xcp import (
     CMD_GET_SEGMENT_INFO,
     CMD_GET_SEGMENT_MODE,
     CMD_GET_STATUS,
+    CMD_MODIFY_BITS,
     CMD_PROGRAM,
     CMD_PROGRAM_CLEAR,
     CMD_PROGRAM_FORMAT,
@@ -54,6 +55,7 @@ from pycangui.xcp import (
     CMD_SET_MTA,
     CMD_SET_REQUEST,
     CMD_SET_SEGMENT_MODE,
+    CMD_SHORT_DOWNLOAD,
     CMD_SHORT_UPLOAD,
     CMD_SYNCH,
     CMD_UNLOCK,
@@ -201,6 +203,9 @@ REPEATED = {
     CMD_SHORT_UPLOAD,
     CMD_BUILD_CHECKSUM,
     CMD_DOWNLOAD,
+    CMD_SHORT_DOWNLOAD,
+    # Clears the bits, then sets them: twice is the same as once.
+    CMD_MODIFY_BITS,
     CMD_PROGRAM_START,
     CMD_PROGRAM_CLEAR,
     CMD_PROGRAM,
@@ -229,6 +234,8 @@ _NAMES = {
     CMD_BUILD_CHECKSUM: "BUILD_CHECKSUM",
     CMD_DOWNLOAD: "DOWNLOAD",
     CMD_DOWNLOAD_NEXT: "DOWNLOAD_NEXT",
+    CMD_SHORT_DOWNLOAD: "SHORT_DOWNLOAD",
+    CMD_MODIFY_BITS: "MODIFY_BITS",
     CMD_PROGRAM_START: "PROGRAM_START",
     CMD_PROGRAM_CLEAR: "PROGRAM_CLEAR",
     CMD_PROGRAM: "PROGRAM",
@@ -333,6 +340,21 @@ class XcpEngine(ABC):
     @abstractmethod
     def write(self, address: int, data: bytes, extension: int = 0) -> None:
         """Write *data* at *address* (SET_MTA + DOWNLOAD or equivalent)."""
+
+    def modify_bits(
+        self,
+        address: int,
+        size: int,
+        mask: int,
+        bits: int,
+        big_endian: bool,
+        extension: int = 0,
+    ) -> None:
+        """Optional: set the bits ``mask`` covers of the ``size``-byte value at
+        ``address`` to those of ``bits``, the rest untouched, in one step on the
+        slave. Raises UnsupportedError where it cannot, and the caller reads,
+        changes and writes the value instead."""
+        raise UnsupportedError(f"{self.protocol} has no MODIFY_BITS")
 
     # --- flashing: optional, for the Transfer tab ------------------------------------
     # Not abstract, so an engine written before them goes on loading: what it
@@ -832,6 +854,7 @@ class NativeCanEngine(XcpEngine):
     def connect(self) -> ConnectInfo:
         r = self.command(CMD_CONNECT, bytes([0x00]))
         self._asks_daq_id = True
+        self._short_download = self._modifies = True
         # resource, commModeBasic, maxCTO, maxDTO(2), protocol version, transport version
         big_endian = bool(r[1] & 0x01)
         # Bits 1 and 2: the address granularity, as BYTE, WORD or DWORD.
@@ -1008,11 +1031,61 @@ class NativeCanEngine(XcpEngine):
                 repeat=repeat,
             )
 
+    #: Whether the slave is still thought to have SHORT_DOWNLOAD and
+    #: MODIFY_BITS: both optional, and each tried until it is refused.
+    _short_download = True
+    _modifies = True
+
     def write(self, address: int, data: bytes, extension: int = 0) -> None:
+        # In one command, address and all, where it fits: on CAN FD. Classic
+        # CAN's eight bytes hold the address and nothing else.
+        g = self._granularity
+        room = (self._max_cto - 8) // g * g
+        if self._short_download and data and len(data) <= room and not len(data) % g:
+            head = bytes([len(data) // g, 0, extension & 0xFF]) + self._pack_address(address)
+            try:
+                self.command(CMD_SHORT_DOWNLOAD, head + data)
+                return
+            except XcpError as exc:
+                if exc.code != ERR_CMD_UNKNOWN:
+                    raise
+                self._short_download = False
         self._set_mta(address, extension)
         info = self.info
         blocks = (info.master_block, info.max_bs, info.min_st) if info else (False, 0, 0)
         self._send_elements(CMD_DOWNLOAD, data, self._max_cto, address, extension, blocks)
+
+    def modify_bits(
+        self,
+        address: int,
+        size: int,
+        mask: int,
+        bits: int,
+        big_endian: bool,
+        extension: int = 0,
+    ) -> None:
+        """MODIFY_BITS on the 32-bit value at ``address``, in the slave's byte
+        order: a value of fewer bytes is the low end of it on a little-endian
+        slave and the high end on a big-endian one. The masks are a word wide,
+        moved up by the shift, so the bits must lie within 16 of each other."""
+        if not self._modifies or size > 4 or big_endian != self._big_endian or not mask:
+            raise UnsupportedError("MODIFY_BITS cannot be used for this value")
+        offset = 8 * (4 - size) if self._big_endian else 0
+        wide = mask << offset
+        shift = (wide & -wide).bit_length() - 1
+        if wide >> shift > 0xFFFF:
+            raise UnsupportedError("the bits are too far apart for MODIFY_BITS")
+        keep = ~(wide >> shift) & 0xFFFF  # 0 for each bit cleared
+        toggle = ((bits << offset) & wide) >> shift  # then set
+        self._set_mta(address, extension)
+        try:
+            self.command(CMD_MODIFY_BITS, bytes([shift]) + self._word(keep) + self._word(toggle))
+        except XcpError as exc:
+            if exc.code == ERR_CMD_UNKNOWN:
+                self._modifies = False
+            if exc.code in (ERR_CMD_UNKNOWN, ERR_OUT_OF_RANGE):
+                raise UnsupportedError(f"MODIFY_BITS refused: {exc}") from exc
+            raise
 
     def _mta_payload(self, address: int, extension: int = 0) -> bytes:
         return bytes([0x00, 0x00, extension & 0xFF]) + self._pack_address(address)

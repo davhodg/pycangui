@@ -9,7 +9,7 @@ what it does with a file that is broken.
 """
 
 import pytest
-from PySide6.QtCore import QSettings
+from PySide6.QtCore import QSettings, Qt
 
 from pycangui.ui.main_window import MainWindow
 from pycangui.ui.simnode_dialog import SimulatedNodeDialog
@@ -109,3 +109,20 @@ def test_the_old_name_still_reaches_the_same_object(window):
     console habit written before it says window.vnodes. An alias costs a
     line; breaking somebody's hook file costs them an evening."""
     assert window.vnodes is window.nodes
+
+
+def test_a_running_nodes_actions_are_offered(app, dialog):
+    dialog.channel.setCurrentText("v_dialog2")
+    for i in range(dialog.kinds.topLevelItemCount()):
+        item = dialog.kinds.topLevelItem(i)
+        if item.text(0) == "XCP slave":
+            dialog.kinds.setCurrentItem(item)
+            break
+    dialog._start()
+    dialog.active.setCurrentItem(dialog.active.topLevelItem(0))
+    assert dialog.act.isEnabled()
+    dialog._fill_actions()
+    node = dialog.active.topLevelItem(0).data(0, Qt.UserRole)
+    assert [a.text() for a in dialog.act_menu.actions()] == list(node.actions)
+    assert node.actions
+    dialog._stop()

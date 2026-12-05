@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
     QGroupBox,
     QHBoxLayout,
     QLabel,
+    QMenu,
     QPushButton,
     QTreeWidget,
     QTreeWidgetItem,
@@ -117,15 +118,21 @@ class SimulatedNodeDialog(QDialog):
         self.active.header().resizeSection(0, 190)
         self.stop = icons.beside(QPushButton("Stop"), icons.STOP)
         self.stop.clicked.connect(self._stop)
-        self.active.currentItemChanged.connect(
-            lambda current, _prev: self.stop.setEnabled(current is not None)
-        )
+        # What the node file offers to do to its device: switch it off and
+        # on, say. Its ACTIONS, for the node chosen.
+        self.act = QPushButton("Act")
+        self.act.setToolTip("Do something to the device this node stands for, as its file offers.")
+        self.act_menu = QMenu(self.act)
+        self.act_menu.aboutToShow.connect(self._fill_actions)
+        self.act.setMenu(self.act_menu)
+        self.active.currentItemChanged.connect(lambda _current, _prev: self._chosen_running())
 
         running = QGroupBox("Running now")
         beside = QVBoxLayout(running)
         beside.addWidget(self.active, 1)
         stop_row = QHBoxLayout()
         stop_row.addStretch()
+        stop_row.addWidget(self.act)
         stop_row.addWidget(self.stop)
         beside.addLayout(stop_row)
 
@@ -199,7 +206,23 @@ class SimulatedNodeDialog(QDialog):
             item = QTreeWidgetItem([node.name, ", ".join(node.channels), f"{node.rate_hz:g} Hz"])
             item.setData(0, Qt.UserRole, node)
             self.active.addTopLevelItem(item)
-        self.stop.setEnabled(self.active.currentItem() is not None)
+        self._chosen_running()
+
+    def _running_node(self):
+        item = self.active.currentItem()
+        return None if item is None else item.data(0, Qt.UserRole)
+
+    def _chosen_running(self) -> None:
+        node = self._running_node()
+        self.stop.setEnabled(node is not None)
+        self.act.setEnabled(node is not None and bool(node.actions))
+
+    def _fill_actions(self) -> None:
+        self.act_menu.clear()
+        node = self._running_node()
+        for label in node.actions if node is not None else ():
+            action = self.act_menu.addAction(label)
+            action.triggered.connect(lambda _checked=False, n=node, a=label: n.act(a))
 
     # --- doing something ------------------------------------------------------
     def _chosen_id(self) -> str | None:

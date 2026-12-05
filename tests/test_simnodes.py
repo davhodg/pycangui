@@ -832,3 +832,32 @@ def test_on_pause_alone_is_not_a_node(folder):
     write(folder, "only", "def on_pause(node, paused, *, ctx): pass\n")
     (kind,) = simnodes.kinds_in(folder)
     assert kind.error, "it has nothing to do the rest of the time"
+
+
+# --- actions --------------------------------------------------------------------------------
+ACTING = (
+    "RATE_HZ = 50\n"
+    "def start(node, *, ctx): node.state.kicked = 0\n"
+    "def poll(node, *, ctx): pass\n"
+    "def kick(node): node.state.kicked += 1\n"
+    "def fail(node): raise ValueError('no')\n"
+    "ACTIONS = {'Kick': kick, 'Fail': fail, 'Not a function': 3}\n"
+)
+
+
+def test_a_nodes_actions_are_run_on_its_thread(app, folder, manager):
+    write(folder, "acting", ACTING)
+    node = manager.start("acting", "vtest_act1")
+    assert list(node.actions) == ["Kick", "Fail"], "only what can be called"
+    node.act("Kick")
+    node.act("Nothing of the kind")
+    assert spin(app, 1.0, until=lambda: node.state.kicked == 1)
+
+
+def test_an_action_that_raises_is_reported_and_the_node_goes_on(app, folder, manager, ctx):
+    write(folder, "acting", ACTING)
+    node = manager.start("acting", "vtest_act2")
+    node.act("Fail")
+    node.act("Kick")
+    assert spin(app, 1.0, until=lambda: node.state.kicked == 1)
+    assert node.running

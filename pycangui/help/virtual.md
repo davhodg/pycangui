@@ -192,5 +192,20 @@ would be the hole in that. The question is asked once for the whole node --
 a gateway standing on two channels is one action, not two -- and *Tools >
 Reset > Re-enable all confirmations* brings it back if you tick it away.
 
+**Acting on a node.** A node file can offer things to do to its device while it
+runs, in a dictionary called `ACTIONS`: a label and a function given just
+`node`, which runs on the node's own thread. **Act** under *Running now*
+lists them for the node chosen. The XCP slave offers *Power cycle* (lists
+stored to resume start again by themselves), *Change ECU state*, *End the
+session* and *Lose a DAQ cycle*.
+
+```python
+def power_cycle(node):
+    node.state.connected = False
+
+
+ACTIONS = {"Power cycle": power_cycle}
+```
+
 Stopping a node leaves its channels alone. They are the application's, and
 one that closed a channel on the way out would disconnect the window.

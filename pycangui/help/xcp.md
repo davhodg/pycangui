@@ -76,6 +76,11 @@ storing its calibration, or is already sending DAQ lists: those stored in
 it to start at power-up are taken up, if pycangui stored them (see
 *Stored lists* below).
 
+On CAN FD, a value small enough goes in one SHORT_DOWNLOAD, address and
+all, rather than SET_MTA and DOWNLOAD; classic CAN's eight bytes have no
+room for it. A slave without SHORT_DOWNLOAD is written the usual way from
+then on.
+
 ### When the slave does not answer
 
 XCP says what to do when an answer goes missing, and pycangui does it. The
@@ -91,7 +96,8 @@ A slave may send an event at any moment, a command's answer still to come:
 that DAQ has overrun, say, or that it has ended the session. The log says
 which, no more than once a second for the same one, and the command goes on
 waiting for its answer. A DAQ packet flagged as coming after a lost cycle is
-read as any other.
+read as any other. Lost cycles are counted in the log, whether the slave
+flags them in its packets or says so with EV_DAQ_OVERLOAD.
 
 The seed and key are not sent again piece by piece: an unlock that loses an
 answer is started over, with Unlock. Nor is CONNECT, or PROGRAM_RESET, which
@@ -465,8 +471,12 @@ Single values, and rows of them:
   `REF_MEASUREMENT` and `SUB_GROUP`), `FUNCTION` (with what it defines, uses and
   puts out, and `SUB_FUNCTION`), and the `FUNCTION_LIST` an older file puts in a
   parameter, for the **Group** box.
-- **Bit masks.** A masked value is read as its own bits. Writing one reads the
-  stored value first and puts the other bits back as they were.
+- **Bit masks.** A masked value is read as its own bits. Writing one has the
+  slave change just those bits with MODIFY_BITS, in one step, so that nothing
+  else sharing the value can change it in between. A slave without
+  MODIFY_BITS, or bits it cannot reach (more than 16 apart, or in a value whose
+  byte order is not the slave's), has the stored value read first and written
+  back with the other bits as they were.
 - **Byte order**: the parameter's own where it states one, then the file's, and
   only then what the slave said when it connected.
 - **Address extensions**: a parameter's `ECU_ADDRESS_EXTENSION` goes out with
