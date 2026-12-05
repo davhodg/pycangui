@@ -2,6 +2,7 @@
 # SPDX-FileCopyrightText: 2026 davhodg
 """Flashing, uploading and checksums over XCP and CCP, against the demo slaves."""
 
+import threading
 import time
 import zlib
 
@@ -21,6 +22,7 @@ from pycangui.xcp import transfer as plans
 from pycangui.xcp.a2l import A2l, Area
 from pycangui.xcp.manager import (
     DOWNLOAD,
+    REBUILD_AFTER_MS,
     VERIFY_NONE,
     VERIFY_READ_BACK,
     FlashOptions,
@@ -163,7 +165,22 @@ def _stack(app, tmp_path, monkeypatch, demo_device, kind, ids, station=None):
     hooks.reload()
     manager.connect_slave()
     wait_until(lambda: manager.is_connected)
+    settled(manager)
     return bus, manager, demo[kind].state
+
+
+def settled(manager) -> None:
+    """Whatever the manager has queued, done: the rest of connecting, which
+    goes on after it says it is connected, and the DAQ set-up asked for a
+    moment later. A test that then drives the engine itself is alone on it."""
+    for _ in range(2):
+        done = threading.Event()
+        manager._submit("settled", lambda d=done: d.set() or "")
+        wait_until(done.is_set)
+        deadline = time.monotonic() + REBUILD_AFTER_MS / 1000 + 0.1
+        while time.monotonic() < deadline:
+            QCoreApplication.processEvents()
+            time.sleep(0.005)
 
 
 @pytest.fixture
