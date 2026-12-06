@@ -116,7 +116,8 @@ CHECK_TIP = (
 )
 SITES_TIP = "Other plugin lists to read beside pycangui's: a URL or a file each."
 NOT_CHECKED = "Press Check for plugins to see what there is. It reads the plugin lists online."
-NONE_MORE = "Every plugin the lists offer is installed here."
+NONE_OFFERED = "The plugin lists offer nothing."
+INSTALL_TIP = "Download it and install it in this workspace."
 NEEDS_NEWER = (
     "{label} {version} is written for plugin API {api}, and this pycangui has "
     "plugin API {have}. A newer pycangui will install it."
@@ -654,14 +655,16 @@ class ManagePlugins(QDialog):
         buttons = icons.on_buttons(QDialogButtonBox(QDialogButtonBox.Close))
         buttons.rejected.connect(self.reject)
 
+        # The lists first: checking them is where one starts, and what it
+        # finds, an update included, is acted on from there.
         layout = QVBoxLayout(self)
+        layout.addWidget(QLabel("Available from the plugin lists"))
+        layout.addLayout(theirs)
+        layout.addWidget(self.offered, 1)
+        layout.addSpacing(8)
         layout.addWidget(QLabel("Installed in this workspace (tick to switch on)"))
         layout.addWidget(self.installed, 1)
         layout.addLayout(mine)
-        layout.addSpacing(8)
-        layout.addWidget(QLabel("Available from the plugin lists"))
-        layout.addWidget(self.offered)
-        layout.addLayout(theirs)
         layout.addWidget(note)
         layout.addWidget(buttons)
 
@@ -688,9 +691,18 @@ class ManagePlugins(QDialog):
             empty.setFlags(Qt.NoItemFlags)
             self.installed.addItem(empty)
 
+        # Everything the lists offer. One installed here is greyed, unless the
+        # list has a newer version, which is said and can be installed from here.
         self.offered.clear()
-        for offer in self.actions.available():
+        here = set(self.actions.plugins.found())
+        for offer in self.actions.offers or []:
             text = offer.label + PluginActions._label_version(offer.version)
+            newer = self.actions.newer(offer.name)
+            if newer is not None:
+                installed = self.actions.plugins.loaded[offer.name].version
+                text += f"  --  update, {installed} installed"
+            elif offer.name in here:
+                text += "  (installed)"
             if offer.description:
                 text += f"  --  {offer.description}"
             if offer.api_version > API_VERSION:
@@ -698,9 +710,11 @@ class ManagePlugins(QDialog):
             item = QListWidgetItem(text)
             item.setData(Qt.UserRole, offer.name)
             item.setToolTip(f"From {offer.source}" + (f"\n{offer.page}" if offer.page else ""))
+            if offer.name in here and newer is None:
+                item.setFlags(item.flags() & ~(Qt.ItemIsEnabled | Qt.ItemIsSelectable))
             self.offered.addItem(item)
         if self.offered.count() == 0:
-            done = QListWidgetItem(NOT_CHECKED if self.actions.offers is None else NONE_MORE)
+            done = QListWidgetItem(NOT_CHECKED if self.actions.offers is None else NONE_OFFERED)
             done.setFlags(Qt.NoItemFlags)
             self.offered.addItem(done)
         busy = self.actions.busy
@@ -711,7 +725,10 @@ class ManagePlugins(QDialog):
 
     def _chosen(self, listing: QListWidget) -> str:
         item = listing.currentItem()
-        return str(item.data(Qt.UserRole) or "") if item is not None else ""
+        # A greyed row can still be current, from the keyboard or in code.
+        if item is None or not item.flags() & Qt.ItemIsEnabled:
+            return ""
+        return str(item.data(Qt.UserRole) or "")
 
     def _enable_buttons(self) -> None:
         mine = self._chosen(self.installed)
@@ -726,7 +743,13 @@ class ManagePlugins(QDialog):
         self.update_button.setToolTip(
             UPDATE_TO.format(version=newer.version) if newer is not None else UPDATE_TIP
         )
-        self.add_button.setEnabled(bool(self._chosen(self.offered)) and not self.actions.busy)
+        offer = self._chosen(self.offered)
+        self.add_button.setEnabled(bool(offer) and not self.actions.busy)
+        update = self.actions.newer(offer) if offer else None
+        self.add_button.setText("Update..." if update is not None else "Install")
+        self.add_button.setToolTip(
+            UPDATE_TO.format(version=update.version) if update is not None else INSTALL_TIP
+        )
 
     # --- and what it does -------------------------------------------------------------
     def _toggled(self, item: QListWidgetItem) -> None:

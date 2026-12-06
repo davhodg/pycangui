@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QSettings
+from PySide6.QtCore import QSettings, Qt
 from PySide6.QtWidgets import QMessageBox
 
 from pycangui.core import plugin_index, plugin_package
@@ -197,6 +197,38 @@ def test_a_plugin_from_the_lists_is_installed_and_then_not_offered_again(app, wi
     record = window.plugins.loaded["thermistor"]
     assert record.ok, record.error
     assert actions.available() == []
+    dialog.close()
+
+
+def test_an_installed_plugin_stays_listed_and_is_chosen_there_only_to_update(app, window, tmp_path):
+    offered(tmp_path, "1.0")
+    actions = window.plugin_actions
+    dialog = ManagePlugins(window, actions)
+    dialog._check()
+    wait(app, actions)
+    dialog.offered.setCurrentRow(0)
+    dialog._install_offered()
+    wait(app, actions)
+    dialog.refresh()
+    row = dialog.offered.item(0)
+    assert dialog.offered.count() == 1 and row.data(Qt.UserRole) == "thermistor"
+    assert not row.flags() & Qt.ItemIsEnabled and not row.flags() & Qt.ItemIsSelectable
+    dialog.offered.setCurrentRow(0)
+    dialog._enable_buttons()
+    assert not dialog.add_button.isEnabled()
+
+    offered(tmp_path, "1.1")
+    dialog._check()
+    wait(app, actions)
+    row = dialog.offered.item(0)
+    assert row.flags() & Qt.ItemIsSelectable
+    dialog.offered.setCurrentRow(0)
+    assert dialog.add_button.isEnabled()
+    dialog._install_offered()
+    wait(app, actions)
+    assert window.plugins.loaded["thermistor"].version == "1.1"
+    dialog.refresh()
+    assert not dialog.offered.item(0).flags() & Qt.ItemIsSelectable
     dialog.close()
 
 

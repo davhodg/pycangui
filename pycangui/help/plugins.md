@@ -37,10 +37,12 @@ the rest of it:
   folder stays exactly as you left it, edits and all.
 * **Install from file...** installs a package, the same as *Plugins > Install
   from file...*.
-* **Check for plugins** reads the plugin lists online -- see below -- and fills
-  *Available from the plugin lists* with what you have not got; **Install**
-  downloads one and installs it. It is the only time this dialog goes
-  online, and nothing is installed until you choose.
+* **Check for plugins**, at the top, reads the plugin lists online -- see
+  below -- and fills *Available from the plugin lists* with everything they
+  offer. One installed here is greyed, unless a list has a newer version: then
+  the row says so and which version is installed, and **Update...** installs
+  it from there. **Install** downloads one and installs it. It is the only
+  time this dialog goes online, and nothing is installed until you choose.
 * **Update...** installs the newer version a list offers over the one here,
   and is available only after a check has found one: the row says which
   version. It asks first, because it is a replacement rather than a merge. If
