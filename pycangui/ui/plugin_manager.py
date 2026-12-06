@@ -700,7 +700,7 @@ class ManagePlugins(QDialog):
             newer = self.actions.newer(offer.name)
             if newer is not None:
                 installed = self.actions.plugins.loaded[offer.name].version
-                text += f"  --  update, {installed} installed"
+                text += f"  ({installed} installed)"
             elif offer.name in here:
                 text += "  (installed)"
             if offer.description:

@@ -40,7 +40,7 @@ the rest of it:
 * **Check for plugins**, at the top, reads the plugin lists online -- see
   below -- and fills *Available from the plugin lists* with everything they
   offer. One installed here is greyed, unless a list has a newer version: then
-  the row says so and which version is installed, and **Update...** installs
+  the row is not greyed and says which version is installed, and **Update...** installs
   it from there. **Install** downloads one and installs it. It is the only
   time this dialog goes online, and nothing is installed until you choose.
 * **Update...** installs the newer version a list offers over the one here,
