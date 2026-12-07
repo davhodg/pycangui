@@ -9,55 +9,36 @@ since the last version, and comes out in the next one.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-07
+
 ### Added
 
-- Plugin API 4: failures listed in one dialog once a batch is over, pycangui's message boxes and file dialogs, a plugin's own pane by name, and being told the bus went.
-- Plugin API 4: a helper program named for each processor, the one for the computer's own taken even where pycangui runs emulated, and `app.program(name)` to find one; one built for another machine is refused, saying so.
-- DAQ lists, for XCP (dynamic or static) and CCP: a measurement's *Rate* is polled or one of the ECU's events, or every so many times it happens, and the ECU sends it, with its own timestamps over XCP. Both demo slaves have them.
-- A2L structures (`TYPEDEF` and `INSTANCE`, from A2L 1.7): each part listed and read as a measurement, characteristic or axis of its own.
-- A graph below each curve, map and axis table in the XCP pane, drawn from its values as they are read and written.
-- Calibration sets in DCM: the characteristics the XCP pane shows saved from the ECU, loaded back into it, or compared with it.
-- A measurement's `MAX_REFRESH` in the A2L sets the DAQ rate it starts on, where the A2L ties it to no event.
-- Curves and maps with a `CURVE_AXIS` or `RES_AXIS` are read, against their places along the table; the demo has one.
-- Axis points stored as differences (`DEPOSIT DIFFERENCE`) are read as the points they add up to, and one written keeps the points after it.
-- Cuboids, three-dimensional maps, read and written, their table a map at a time for the Z point chosen; the demo has one.
-- XCP DAQ from a slave that does not describe its DAQ, from the A2L's `DAQ` block; and DAQ lists on identifiers of their own, from the A2L's `XCP_ON_CAN` and the slave's GET_DAQ_ID.
-- XCP: *Slave verifies* on the Transfer tab has the slave check what it was given with PROGRAM_VERIFY, against a value typed or the A2L's `PGM_VERIFY`.
-- XCP: a slave's predefined DAQ lists used, from what the A2L's `PREDEFINED` block says is in them; the demo slave has one.
-- XCP: DAQ lists stored in the slave, taken up again on connecting, or started by it from power-up (resume mode); the demo slave can.
-- XCP: a value with a bit mask written with MODIFY_BITS, in one step; SHORT_DOWNLOAD where a command has room, on CAN FD; lost cycles said with EV_DAQ_OVERLOAD counted.
-- Simulated nodes: a node file's `ACTIONS` offered under *Act* while it runs; the XCP slave can be power-cycled.
-- XCP: *From slave* on the Transfer tab reads the slave's flash sectors (GET_PGM_PROCESSOR_INFO, GET_SECTOR_INFO); a flash driver can be downloaded with PROGRAM_PREPARE; areas the A2L says are compressed or encrypted go with PROGRAM_FORMAT.
-- XCP: GET_ID of every kind under the *A2L* button, and the slave's own A2L uploaded and loaded.
-- XCP on CAN FD, from the A2L's `CAN_FD` block or bit 30 of its identifiers, and `CAN_ID_MASTER_INCREMENTAL`.
-- XCP: *Find* sends GET_SLAVE_ID and puts the slave found in the identifier boxes; connecting says the slave's GET_VERSION.
-- XCP: *Store* on the Pages tab saves the slave's calibration in its non-volatile memory, and *Freeze* has a segment store the page in use; a setup the slave says it lost is cleared and made again.
-- The packages for candleLight (gs_usb and candle), CANalyst-II, neoVI and NI-XNET adapters come with pycangui, with a libusb for the USB ones; candleLight adapters are listed by serial number.
-- *Adapters and systems* in the manual: which interface each adapter is on Windows, Linux and macOS, and what to install.
+- DAQ lists for XCP and CCP: a measurement polled, or sent by the ECU on one of its events, with the ECU's timestamps over XCP; static, predefined and stored (resume) lists, and the rate from the A2L. Both demo slaves have them.
+- XCP on CAN FD; the A2L's `DAQ` block and DAQ identifiers, where the slave does not describe them.
+- XCP: *Find* (GET_SLAVE_ID), GET_ID of every kind, and the slave's own A2L uploaded and loaded.
+- XCP Transfer tab: the slave's flash sectors read, a flash driver downloaded, compressed or encrypted areas, and *Slave verifies* (PROGRAM_VERIFY).
+- XCP Pages tab: *Store* and *Freeze*; a bit-masked value written in one step with MODIFY_BITS.
+- A2L structures (`TYPEDEF`, `INSTANCE`), cuboids, `CURVE_AXIS` and `RES_AXIS`, and axis points stored as differences.
+- A graph under each curve, map and axis table; calibration sets saved, loaded and compared as DCM.
+- Simulated nodes: a node file's `ACTIONS` under *Act*.
+- Plugin API 4: one dialog for a batch's failures, pycangui's message boxes and file dialogs, panes by name, being told the bus went, and a helper program per processor.
+- Packages for candleLight, CANalyst-II, neoVI and NI-XNET adapters come with pycangui; *Adapters and systems* in the manual.
 
 ### Changed
 
-- Python 3.15 needs PySide6 6.12.1, which fixes adapter detection there; pycangui's own workaround for 6.12.0 is gone.
+- *Install and manage plugins...* comes first and stays open; the plugin lists are at the top, listing all they offer, with updates marked.
+- A plugin's `REQUIRES` packages are installed from ready-made downloads only on Windows and macOS.
+- Python 3.15 needs PySide6 6.12.1.
 - CI: each release is also tested on Linux and Windows on ARM, and on Windows with Python 3.12, 3.13 and 3.15.
-- *Plugins > Install and manage plugins...* comes first, the plugin lists being where most plugins come from, and stays open beside the window; installing from a zip is *Install from file...*.
-- *Manage plugins*: the plugin lists come first, listing everything they offer; one installed is greyed, or marked as an update and updated from there.
-- Packages a plugin's `REQUIRES` names are installed from ready-made downloads only on Windows and macOS, and one with none for this Python and processor is said so.
 
 ### Fixed
 
-- A measurement's fixed DAQ event list in the A2L (`DAQ_EVENT FIXED_EVENT_LIST EVENT n`, as XCP's AML writes it) was not read.
-- The listener that takes files from a second pycangui could never be freed once it had taken some.
-- A gs_usb adapter could not be connected again in the same session on Windows: it is let go of when closed.
-- The demo XCP slave's ERR_ACCESS_DENIED has the standard's code, 0x24.
-- Seed and key DLLs are matched to pycangui by processor, not bits: on Windows on ARM an x64 DLL goes to an x64 Python, as an x86 one does to an x86 Python.
-- A plugin whose `lib` has compiled code for another system, processor or Python version is refused, saying what it is built for.
-- With no MDF reader download for this computer, the message names the Python version and the processor.
-- XCP: an event from the slave during a command no longer fails it, but is logged; DAQ packets flagged after an overload are read, DAQ entries on word- and dword-addressed slaves are the right size, an event's period is read whatever its unit byte's high bits, and ERR_RESOURCE_TEMPORARY_NOT_ACCESSIBLE is asked again.
-- XCP DAQ keeps to the slave's address-extension rule, entry alignment, STIM-only lists and each event's list limit.
-- XCP: a session the slave ends leaves pycangui disconnected, lost DAQ cycles are told, a checksum the slave refuses as too big is summed in blocks it takes, and a compressed GET_ID is not read as a name.
-- An A2L `AXIS_PTS` that no curve or map uses is read as all its points, not its first alone.
-- Detaching a pane that is already floating keeps it where it is, at its size.
-- Installing a plugin, or *Reload plugins*, no longer closes the other plugins' panes or docks them on the right: they stay open and where they were, renamed and second panes included.
+- XCP: an event during a command no longer fails it; a session the slave ends leaves pycangui disconnected; a checksum too big for the slave is summed in blocks; ERR_RESOURCE_TEMPORARY_NOT_ACCESSIBLE is asked again.
+- An A2L `AXIS_PTS` that no table uses is read in full, not its first point alone.
+- Seed and key DLLs are matched by processor: on Windows on ARM an x64 DLL goes to an x64 Python.
+- A plugin with compiled code for another system, processor or Python is refused, saying what it is built for.
+- Installing or reloading a plugin leaves the other plugins' panes open where they were; detaching a floating pane keeps it where it is.
+- The listener that takes files from a second pycangui could never be freed; the demo XCP slave's ERR_ACCESS_DENIED is 0x24; the MDF reader message names the Python and processor.
 
 ## [0.7.0] - 2026-12-01
 
@@ -502,7 +483,8 @@ The first release, on PyPI (`pip install pycangui`) and as a Windows installer.
 - **Simulated nodes** on a virtual bus or a real adapter, and gateways between channels.
 - **Workspaces**, one per product, exported and imported as one zip.
 
-[Unreleased]: https://github.com/davhodg/pycangui/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/davhodg/pycangui/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/davhodg/pycangui/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/davhodg/pycangui/compare/v0.6.2...v0.7.0
 [0.6.2]: https://github.com/davhodg/pycangui/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/davhodg/pycangui/compare/v0.6.0...v0.6.1
