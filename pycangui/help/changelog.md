@@ -45,6 +45,7 @@ since the last version, and comes out in the next one.
 
 ### Fixed
 
+- A measurement's fixed DAQ event list in the A2L (`DAQ_EVENT FIXED_EVENT_LIST EVENT n`, as XCP's AML writes it) was not read.
 - The listener that takes files from a second pycangui could never be freed once it had taken some.
 - A gs_usb adapter could not be connected again in the same session on Windows: it is let go of when closed.
 - The demo XCP slave's ERR_ACCESS_DENIED has the standard's code, 0x24.

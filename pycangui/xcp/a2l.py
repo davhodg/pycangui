@@ -1414,18 +1414,18 @@ class A2l:
             if (steps := _integer(refresh[1])) and steps > 0:
                 parameter.refresh = steps * CSE_UNITS[unit]
         for listed in _all(block, "DAQ_EVENT"):
-            for kind in ("FIXED_EVENT_LIST", "DEFAULT_EVENT_LIST"):
-                events = [
-                    number
-                    for found in _all(listed, kind)
-                    for at, word in enumerate(found.fields())
-                    if word == "EVENT"
-                    and at + 1 < len(found.fields())
-                    and (number := _integer(found.fields()[at + 1])) is not None
-                ]
+            # XCP's AML: FIXED_EVENT_LIST is a tag in DAQ_EVENT, its EVENTs
+            # following it there; DEFAULT_EVENT_LIST is a block in VARIABLE's.
+            # A block of FIXED_EVENT_LIST is taken too, from a file written so.
+            lists = [(f.fields(), True) for f in _all(listed, "FIXED_EVENT_LIST")]
+            if listed.fields()[:1] == ["FIXED_EVENT_LIST"]:
+                lists.insert(0, (listed.fields(), True))
+            lists += [(f.fields(), False) for f in _all(listed, "DEFAULT_EVENT_LIST")]
+            for fields, fixed in lists:
+                events = _events(fields)
                 if events and not parameter.daq_events:
                     parameter.daq_events = tuple(events)
-                    parameter.daq_fixed = kind == "FIXED_EVENT_LIST"
+                    parameter.daq_fixed = fixed
 
 
 # --- structures: TYPEDEF and INSTANCE (ASAM MCD-2 MC 1.7) ----------------------------------
@@ -2506,6 +2506,17 @@ def _tree(tokens: list[str]) -> _Block:
             open_blocks[-1].items.append(token)
             at += 1
     return root
+
+
+def _events(fields: list) -> list[int]:
+    """The numbers after each EVENT in an event list."""
+    return [
+        number
+        for at, word in enumerate(fields)
+        if word == "EVENT"
+        and at + 1 < len(fields)
+        and (number := _integer(fields[at + 1])) is not None
+    ]
 
 
 def _all(block: _Block, kind: str) -> list[_Block]:

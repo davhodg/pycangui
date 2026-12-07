@@ -208,6 +208,22 @@ def test_the_files_byte_order_and_a_parameters_own(a2l):
     assert a2l.parameters["EngineSpeed"].big_endian is None
 
 
+def test_a_measurements_own_daq_events_fixed_or_a_default(a2l):
+    """XCP's AML: FIXED_EVENT_LIST is a tag with its EVENTs after it; a VARIABLE
+    one has blocks, of which the DEFAULT_EVENT_LIST is the one to start on."""
+    speed = a2l.parameters["EngineSpeed"]
+    assert (speed.daq_events, speed.daq_fixed) == ((1,), True)
+    variable = A2l.parse(
+        'ASAP2_VERSION 1 71 /begin PROJECT p "" /begin MODULE m ""'
+        ' /begin MEASUREMENT V "" UBYTE NO_COMPU_METHOD 0 0 0 255 ECU_ADDRESS 0x10'
+        " /begin IF_DATA XCP /begin DAQ_EVENT VARIABLE"
+        " /begin AVAILABLE_EVENT_LIST EVENT 2 EVENT 3 /end AVAILABLE_EVENT_LIST"
+        " /begin DEFAULT_EVENT_LIST EVENT 3 /end DEFAULT_EVENT_LIST"
+        " /end DAQ_EVENT /end IF_DATA /end MEASUREMENT /end MODULE /end PROJECT"
+    ).parameters["V"]
+    assert (variable.daq_events, variable.daq_fixed) == ((3,), False)
+
+
 def test_a_read_only_characteristic_is_read_and_not_written(a2l):
     serial = a2l.parameters["Serial"]
     assert serial.readable and not serial.writable
