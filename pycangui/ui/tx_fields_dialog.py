@@ -217,7 +217,7 @@ class TxFieldsDialog(QDialog):
         self.preview = QPlainTextEdit()
         self.preview.setReadOnly(True)
         self.preview.setFont(fonts.mono())
-        self.preview.setFixedHeight(90)
+        self.preview.setFixedHeight(fonts.text_height() * 6)
         preview_box = QGroupBox(RECEIVING_PREVIEW if receiving else "The next few frames")
         inside = QVBoxLayout(preview_box)
         inside.addWidget(self.preview)

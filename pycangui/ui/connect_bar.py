@@ -115,6 +115,7 @@ class ConnectBar(QToolBar):
         self._blink_on = False  # the status bar's clock, not one of ours
 
         self.selector = QComboBox()
+        self.selector.setAccessibleName("Channel")
         self.selector.setToolTip("The channel the protocol panes work with")
         self.selector.currentTextChanged.connect(self._on_selected)
         # A sign on the button, for its width; words for a screen reader,
@@ -131,11 +132,13 @@ class ConnectBar(QToolBar):
         remove.clicked.connect(self._remove_channel)
 
         self.interface = QComboBox()
+        self.interface.setAccessibleName("Interface")
         self.interface.addItems(available_interfaces())
         self.interface.currentTextChanged.connect(self._on_interface_changed)
         # Editable: detection covers most adapters, but not every backend can
         # enumerate, and a channel can always be typed in.
         self.channel = ChannelBox()
+        self.channel.setAccessibleName("Port")
         self.channel.setEditable(True)
         self.channel.setMinimumWidth(170)
         self.channel.setToolTip(
@@ -145,6 +148,7 @@ class ConnectBar(QToolBar):
         self.channel.currentTextChanged.connect(lambda _t: self._save_settings())
         self.channel.expanded.connect(self._on_channel_expanded)
         self.bitrate = QComboBox()
+        self.bitrate.setAccessibleName("Bitrate")
         self.bitrate.setToolTip(BITRATE_TIP)
         #: The channel's own rate while it runs at another, to put back.
         self._own_bitrate: int | None = None
@@ -153,6 +157,7 @@ class ConnectBar(QToolBar):
         self.bitrate.setCurrentIndex(self.bitrate.findData(DEFAULT_BITRATE))
         self.bitrate.currentIndexChanged.connect(lambda _i: self._save_settings())
         self.data_bitrate = QComboBox()
+        self.data_bitrate.setAccessibleName("Data bitrate")
         self.data_bitrate.setToolTip(
             "The rate the data phase of an FD frame runs at, once the\n"
             "arbitration phase above has settled who is talking.\n"

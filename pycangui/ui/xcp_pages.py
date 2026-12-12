@@ -68,6 +68,7 @@ class PagesTab(QWidget):
         self.manager = manager
         self.confirm = confirm
         self.tree = QTreeWidget()
+        self.tree.setAccessibleName("Calibration pages")
         self.tree.setItemDelegate(TickCells(self.tree))
         self.tree.setFont(fonts.mono())
         self.tree.setRootIsDecorated(False)

@@ -116,6 +116,7 @@ class CanopenLogView(QWidget):
         bar.addWidget(save)
 
         self.text = QPlainTextEdit()
+        self.text.setAccessibleName("CANopen log")
         self.text.setReadOnly(True)
         self.text.setFont(fonts.mono())
         self.text.setMaximumBlockCount(KEPT)

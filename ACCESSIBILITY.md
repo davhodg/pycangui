@@ -30,20 +30,20 @@ Checked means tried by the maintainer, on Windows 11. Each line says how.
 | High contrast theme | Tried: readable, and nothing was lost. |
 | Light and dark themes | In daily use. |
 | Display scaling | In daily use at 125 %. Not tried at 200 %. |
-| Large text | Lists, entry boxes and title-bar buttons follow the system's text size. Every pane was measured with text at 150 % and fits a 1280 pixel wide screen. Measured from pictures of the window, and not yet tried on a screen at that size. |
+| Large text | Lists, entry boxes, tick boxes and title-bar buttons follow the system's text size. Every pane was measured with text at 150 % and fits a 1280 pixel wide screen. Measured from pictures of the window, and not yet tried on a screen at that size. |
 | Colour as the only signal | The Event Log begins a problem with *Warning:* or *Error:* as well as colouring it. The other places a colour is used have not been gone through. |
-| Keyboard only | Not yet checked. |
-| Screen reader | Not yet checked, with any of them. |
+| Keyboard only | Not yet tried throughout. *Record*, *Pin* and *Detach* are reached with Tab, and the plot's cursors move from the keyboard. |
+| Screen reader | Not yet tried, with any of them. Every control in pycangui's own panes has a name for one to say, which a test checks; custom panes and dialogs have not been gone through. |
 | Linux and macOS | pycangui runs and is tested on both. Neither has been checked for any of the above. |
 
 ## Known limitations
 
-- The **Pin** and **Detach** buttons on a floating pane cannot be reached with the keyboard.
-- The **plot** is a picture, and says nothing to a screen reader. The values it draws are in the
-  list beside it, and *Export...* writes them to a file.
-- The plot's background is white whatever the theme.
-- Some buttons are a symbol and no word -- **+** and **-** beside the channel -- and are named
-  only by their tooltip.
+- The **plot** is a picture: a screen reader is told its name and the keys that move its
+  cursors, and not what is plotted. The values it draws are in the list beside it, and
+  *Export...* writes them to a file.
+- At 200 % text several panes, CANopen and Database the most, are wider than many screens.
+- At 150 % text and above, the highlight on a selected cell that has both a tick box and text
+  covers the edge of the box.
 
 If you find another, please report it: this list is as long as what has been looked for.
 

@@ -407,6 +407,7 @@ class CanopenView(QWidget):
 
         # --- nodes ---------------------------------------------------------
         self.nodes = _NodeList()
+        self.nodes.setAccessibleName("Nodes")
         self.nodes.setHeaderLabels(["Node", "Name", "State", "EDS", "Access", "Error"])
         self.nodes.setRootIsDecorated(False)
         self.nodes.currentItemChanged.connect(self._on_node_selected)
@@ -566,6 +567,7 @@ class CanopenView(QWidget):
         nmt_bar.addSpacing(8)
         nmt_group, nmt_in = _framed("NMT")
         self.nmt_command = QComboBox()
+        self.nmt_command.setAccessibleName("NMT command")
         for label, command in NMT_COMMANDS_UI:
             self.nmt_command.addItem(label, command)
         self.nmt_command.setToolTip("Command to send to the selected node (or to all nodes)")
@@ -624,6 +626,7 @@ class CanopenView(QWidget):
 
         # --- object dictionary ---------------------------------------------
         self.od = QTreeWidget()
+        self.od.setAccessibleName("Object dictionary")
         self.od.setHeaderLabels(["Index", "Name", "Type", "Access", "Value", "Bookmark", "Poll"])
         self.od.headerItem().setToolTip(COL_POLL, POLL_COLUMN_TIP)
         self.od.setFont(mono)
@@ -645,6 +648,7 @@ class CanopenView(QWidget):
             "Double-click an entry to read it from the node.\nEdit a value to write it back."
         )
         self.od_search = QLineEdit()
+        self.od_search.setAccessibleName("Filter objects")
         self.od_search.setPlaceholderText("filter objects...")
         self.od_search.setToolTip(
             "Match on the index or the name; several words must all match.\n"
@@ -730,6 +734,7 @@ class CanopenView(QWidget):
 
         # --- PDOs -----------------------------------------------------------
         self.pdos = QTreeWidget()
+        self.pdos.setAccessibleName("PDOs")
         # Direction last: the widths saved for the columns before it still fit.
         self.pdos.setHeaderLabels(["PDO / variable", "Value", "Count", "Rate", "Direction"])
         self.pdos.setFont(mono)
@@ -778,6 +783,7 @@ class CanopenView(QWidget):
         bottom.addTab(self.pdo_config, "PDO configuration")
 
         self.emcy = QTreeWidget()
+        self.emcy.setAccessibleName("Emergencies")
         self.emcy.setHeaderLabels(
             ["Time / node", "Code", "Description", "State", "Register", "Data", "Manufacturer"]
         )

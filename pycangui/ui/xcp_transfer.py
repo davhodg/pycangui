@@ -155,17 +155,20 @@ class TransferTab(QWidget):
         mono = fonts.mono()
 
         self.operation = QComboBox()
+        self.operation.setAccessibleName("Operation")
         self.operation.setToolTip(OPERATION_TIP)
         for data, text in OPERATIONS:
             self.operation.addItem(text, data)
 
         self.local = QLineEdit()
+        self.local.setAccessibleName("File on this computer")
         self.local.setPlaceholderText("Intel HEX, S-record or raw binary")
         self.local.editingFinished.connect(self._reload_image)
         browse = icons.beside(QPushButton("Browse..."), icons.BROWSE)
         browse.setToolTip("Choose the file on this computer")
         browse.clicked.connect(self._browse)
         self.address = QLineEdit()
+        self.address.setAccessibleName("Address")
         self.address.setFont(mono)
         self.address.setFixedWidth(fonts.width_for(self.address, "FFFFFFFF"))
         self.address.setToolTip(
@@ -176,6 +179,7 @@ class TransferTab(QWidget):
 
         # --- the areas ----------------------------------------------------------------
         self.table = QTableWidget(0, len(HEADERS))
+        self.table.setAccessibleName("Areas")
         self.table.setHorizontalHeaderLabels(HEADERS)
         self.table.setToolTip(AREAS_TIP)
         self.table.setFont(mono)
@@ -214,6 +218,7 @@ class TransferTab(QWidget):
         self.unlock.setChecked(True)
         self.unlock.setToolTip(UNLOCK_TIP)
         self.verify = QComboBox()
+        self.verify.setAccessibleName("Verify")
         self.verify.setToolTip(VERIFY_TIP)
         for data, text in (
             (VERIFY_CHECKSUM, "Checksum"),
@@ -222,6 +227,7 @@ class TransferTab(QWidget):
         ):
             self.verify.addItem(text, data)
         self.checksum = QComboBox()
+        self.checksum.setAccessibleName("Checksum")
         self.checksum.setToolTip(CHECKSUM_TIP)
         self.checksum.addItem(SLAVE_SAYS, None)
         for kind, name in checksum.NAMES.items():
@@ -232,16 +238,19 @@ class TransferTab(QWidget):
         self.slave_verify = QCheckBox("Slave verifies")
         self.slave_verify.setToolTip(SLAVE_VERIFY_TIP)
         self.verify_type = QComboBox()
+        self.verify_type.setAccessibleName("What the slave verifies")
         self.verify_type.setToolTip(VERIFY_TYPE_TIP)
         for kind, name in VERIFY_TYPES.items():
             self.verify_type.addItem(name, kind)
         self.verify_type.setCurrentIndex(self.verify_type.findData(VERIFY_ALL))
         self.verify_value = QLineEdit()
+        self.verify_value.setAccessibleName("Verification value")
         self.verify_value.setFont(mono)
         self.verify_value.setToolTip(VERIFY_VALUE_TIP)
         self.verify_value.setFixedWidth(fonts.width_for(self.verify_value, "A2L 0xFFFFFFFF"))
         self.slave_verify.toggled.connect(lambda _on: self._on_operation())
         self.driver = QLineEdit()
+        self.driver.setAccessibleName("Flash driver")
         self.driver.setPlaceholderText("None: Intel HEX or S-record")
         self.driver.setToolTip(DRIVER_TIP)
         self.driver_browse = icons.beside(QPushButton("Browse..."), icons.BROWSE)

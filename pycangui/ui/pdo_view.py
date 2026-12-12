@@ -176,6 +176,7 @@ class PdoConfigView(QWidget):
         self._edited: dict[int, dict[str, PdoConfig]] = {}
 
         self.tree = QTreeWidget()
+        self.tree.setAccessibleName("PDO configuration")
         self.tree.setHeaderLabels(HEADERS)
         self.tree.setFont(fonts.mono())
         self.widths = ColumnWidths(self.tree, ctx.settings, "canopen.pdo_config")

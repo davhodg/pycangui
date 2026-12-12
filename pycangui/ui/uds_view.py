@@ -405,6 +405,7 @@ class UdsView(QWidget):
         # boxes above use.
         self.padding = _hex_edit("" if cfg.padding is None else f"{cfg.padding:02X}", 2)
         self.padding.setPlaceholderText("none")
+        self.padding.setFixedWidth(fonts.width_for(self.padding, "none"))
         self.padding.setToolTip(PADDING_TIP)
         self.padding.editingFinished.connect(self._save)
         self.transport = QComboBox()
@@ -760,6 +761,7 @@ class UdsView(QWidget):
         d.setContentsMargins(0, 0, 0, 0)
 
         self.report = QComboBox()
+        self.report.setAccessibleName("Report")
         self.report.setToolTip(
             "Which ReadDTCInformation (0x19) report to ask for.\n"
             "The boxes below light up according to what it takes; an ECU\n"
@@ -876,6 +878,7 @@ class UdsView(QWidget):
         self.dtc_setting.setChecked(True)
         self.dtc_setting.toggled.connect(self.manager.set_dtc_setting)
         self.clear_group = _hex_edit("FFFFFF", 6)
+        self.clear_group.setAccessibleName("Clear group")
         self.clear_group.setToolTip(
             "Which faults to erase. FFFFFF is all of them; a group such as\n"
             "FFFF33 is emissions related only."
@@ -887,6 +890,7 @@ class UdsView(QWidget):
         )
         clear_dtc.clicked.connect(lambda: self.manager.clear_dtcs(self._int(self.clear_group)))
         self.standard = QComboBox()
+        self.standard.setAccessibleName("Standard")
         self.standard.setToolTip(
             "Which edition of ISO 14229-1 requests are built to. It applies to\n"
             "every service, but it shows up here: the 2020 edition withdrew the\n"
@@ -925,6 +929,7 @@ class UdsView(QWidget):
         xfer = QWidget()
 
         self.operation = QComboBox()
+        self.operation.setAccessibleName("Operation")
         self.operation.setToolTip(
             "What to transfer and which way.\n"
             "Download and Upload address memory directly (0x34 / 0x35).\n"
@@ -938,6 +943,7 @@ class UdsView(QWidget):
         self.operation.currentIndexChanged.connect(self._on_operation)
 
         self.block = QSpinBox()
+        self.block.setAccessibleName("Block size")
         self.block.setRange(0, 4095)
         self.block.setSpecialValueText("from ECU")
         self.block.setToolTip(
@@ -947,6 +953,7 @@ class UdsView(QWidget):
         )
 
         self.width_bits = QComboBox()
+        self.width_bits.setAccessibleName("Address and size width")
         self.width_bits.addItems(("auto", "8", "16", "24", "32"))
         self.width_bits.setToolTip(
             "Bits used to write the address and the size in the request.\n"
@@ -955,6 +962,7 @@ class UdsView(QWidget):
         )
 
         self.dfi = _hex_edit("00", 2)
+        self.dfi.setAccessibleName("Data format")
         self.dfi.setToolTip(
             "dataFormatIdentifier: high nibble compression, low nibble\n"
             "encryption. 00 is plain bytes, which is what most bootloaders\n"
@@ -962,6 +970,7 @@ class UdsView(QWidget):
         )
 
         self.local = QLineEdit()
+        self.local.setAccessibleName("File on this computer")
         self.local.setPlaceholderText("Intel HEX, S-record or raw binary")
         self.local.editingFinished.connect(self._reload_image)
         browse = icons.beside(QPushButton("Browse..."), icons.BROWSE)
@@ -969,6 +978,7 @@ class UdsView(QWidget):
         browse.clicked.connect(self._browse)
 
         self.address = _hex_edit("", 8)
+        self.address.setAccessibleName("Address")
         self.address.setToolTip(
             "Where the bytes go, in hex. A hex or S-record file carries its\n"
             "own address and fills this in; a raw binary has none, so for one\n"
@@ -976,9 +986,11 @@ class UdsView(QWidget):
         )
         self.address.editingFinished.connect(self._reload_image)
         self.byte_count = _hex_edit("", 8)
+        self.byte_count.setAccessibleName("Size")
         self.byte_count.setToolTip("How many bytes to read out of the ECU, in hex")
 
         self.ecu_path = QLineEdit()
+        self.ecu_path.setAccessibleName("File on the ECU")
         self.ecu_path.setPlaceholderText("path on the ECU")
         self.ecu_path.setToolTip(
             "The name the file has on the ECU. This is what 0x38 transfers\n"
@@ -1108,6 +1120,7 @@ class UdsView(QWidget):
 
         # --- output ---------------------------------------------------------------
         self.output = QPlainTextEdit()
+        self.output.setAccessibleName("UDS log")
         self.output.setReadOnly(True)
         self.output.setFont(fonts.mono())
         self.output.setMaximumBlockCount(2000)

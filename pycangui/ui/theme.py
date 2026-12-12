@@ -27,6 +27,7 @@ from PySide6.QtGui import QAction, QActionGroup, QFontMetrics
 from PySide6.QtWidgets import QApplication, QItemEditorFactory, QMenu, QWidget
 
 from pycangui import resources
+from pycangui.ui import fonts
 
 SETTING = "appearance/theme"
 SYSTEM, LIGHT, DARK = "system", "light", "dark"
@@ -49,22 +50,16 @@ STYLE_TIP = (
     "Qt's style for Windows 10 and earlier has no dark version, so Fusion is used there "
     "for both. On Linux it is Fusion, or the desktop's own Qt style where it sets one."
 )
-#: An outline for a tick box in a list or on a group box, for Fusion in the
-#: dark. There an unticked one is drawn a shade darker than what is behind
-#: it, which is all but nothing: a column of boxes to tick was a blank
-#: column until one of them was. Ticked ones have the outline too, so the
-#: two are plainly the same thing in two states -- and the tick is then
-#: ours to draw, since a box described here is no longer drawn by the style.
-TICK_BOX_OUTLINE = (
-    "QAbstractItemView::indicator, QGroupBox::indicator "
-    "{ border: 1px solid #9a9a9a; border-radius: 2px; } "
-    "QAbstractItemView::indicator:checked, QGroupBox::indicator:checked "
-    f'{{ image: url("{resources.path("tick.svg").as_posix()}"); }}'
-)
-#: Whether the style in use is Fusion, noted before a style sheet is set:
-#: with one set, the application's style is no longer the one to ask.
-_fusion = False
-#: The style's own name, noted at the same moment and for the same reason.
+#: Every kind of tick box: on its own, in a list, and on a group box.
+TICK_BOXES = ("QCheckBox", "QAbstractItemView", "QGroupBox")
+#: Styles whose tick boxes are drawn here rather than by the style, as the
+#: style gets something wrong: Windows 11 draws the tick the same size
+#: however large the box is, and Fusion in the dark draws an unticked box
+#: a shade darker than a list, or on its own as blue as a ticked one.
+DRAWN_HERE = {"windows11"}
+DRAWN_HERE_IN_THE_DARK = DRAWN_HERE | {"fusion"}
+#: The style's own name, noted before a style sheet is set: with one set,
+#: the application's style is no longer the one to ask.
 _style = ""
 #: The applications whose colour scheme is already being followed.
 _followed: set[int] = set()
@@ -86,12 +81,11 @@ def apply(choice: str, app: QApplication | None = None) -> None:
     app = app or QApplication.instance()
     if app is None:
         return
-    global _fusion, _style
-    if not app.styleSheet():  # see _fusion
+    global _style
+    if not app.styleSheet():  # see _style
         if app.style().name().lower() in LIGHT_ONLY:
             app.setStyle(FUSION)
         _style = app.style().name()
-        _fusion = _style.lower() == FUSION.lower()
     hints = app.styleHints()
     if choice == LIGHT:
         hints.setColorScheme(Qt.ColorScheme.Light)
@@ -99,13 +93,13 @@ def apply(choice: str, app: QApplication | None = None) -> None:
         hints.setColorScheme(Qt.ColorScheme.Dark)
     else:
         hints.unsetColorScheme()
-    outline_tick_boxes(app)
+    draw_tick_boxes(app)
     opaque_cell_editors()
     if id(app) not in _followed:
         # Matching the system, the scheme changes when the system's does.
         _followed.add(id(app))
-        hints.colorSchemeChanged.connect(lambda _scheme: outline_tick_boxes(app))
-        app.fontChanged.connect(lambda _font: outline_tick_boxes(app))
+        hints.colorSchemeChanged.connect(lambda _scheme: draw_tick_boxes(app))
+        app.fontChanged.connect(lambda _font: draw_tick_boxes(app))
 
 
 def style_name(app: QApplication | None = None) -> str:
@@ -113,7 +107,7 @@ def style_name(app: QApplication | None = None) -> str:
     app = app or QApplication.instance()
     if app is None:
         return ""
-    name = _style if (_style and app.styleSheet()) else app.style().name()  # see _fusion
+    name = _style if (_style and app.styleSheet()) else app.style().name()  # see _style
     return STYLE_NAMES.get(name.lower(), name)
 
 
@@ -129,15 +123,54 @@ def describe(settings: QSettings | None = None, app: QApplication | None = None)
     return f"{label} ({got})" if got else label
 
 
-def outline_tick_boxes(app: QApplication) -> None:
-    """Size every tick box with the text and outline where the style hides them."""
-    dark = app.styleHints().colorScheme() == Qt.ColorScheme.Dark
-    indicator = QFontMetrics(app.font()).height()
-    size = (
-        "QCheckBox::indicator, QAbstractItemView::indicator, QGroupBox::indicator "
-        f"{{ width: {indicator}px; height: {indicator}px; }}"
+def _for_tick_boxes(state: str, rules: str) -> str:
+    return ", ".join(f"{box}::indicator{state}" for box in TICK_BOXES) + f" {{ {rules} }}"
+
+
+def _sized(size: int, in_a_list: int) -> str:
+    return (
+        _for_tick_boxes("", f"width: {size}px; height: {size}px;")
+        + f" QAbstractItemView::indicator {{ width: {in_a_list}px; height: {in_a_list}px; }}"
     )
-    wanted = f"{TICK_BOX_OUTLINE} {size}" if (dark and _fusion) else size
+
+
+def tick_box_sheet(size: int, in_a_list: int, style: str, dark: bool) -> str:
+    """The style sheet for tick boxes this many pixels square, outline included.
+
+    ``in_a_list`` is the size of those in a list, whose rows are as tall as
+    their text whatever the box is: one taller is cut off top and bottom.
+    """
+    if style.lower() not in (DRAWN_HERE_IN_THE_DARK if dark else DRAWN_HERE):
+        return _sized(size, in_a_list)
+    outline, faint = ("#9a9a9a", "#5a5a5a") if dark else ("#767676", "#c0c0c0")
+    # The system's accent colour is light in the dark and dark in the light.
+    tick = resources.path("tick_dark.svg" if dark else "tick.svg").as_posix()
+    return " ".join(
+        (
+            # The outline goes outside the size a style sheet is given.
+            _sized(size - 2, in_a_list - 2),
+            _for_tick_boxes(
+                "",
+                f"border: 1px solid {outline}; border-radius: 3px; background: palette(base);",
+            ),
+            _for_tick_boxes(
+                ":checked",
+                "background: palette(accent); border-color: palette(accent); "
+                f'image: url("{tick}");',
+            ),
+            _for_tick_boxes(":disabled", f"border-color: {faint}; background: transparent;"),
+            _for_tick_boxes(":checked:disabled", f"background: {faint};"),
+        )
+    )
+
+
+def draw_tick_boxes(app: QApplication) -> None:
+    """Size every tick box, and the tick in it, with the text."""
+    dark = app.styleHints().colorScheme() == Qt.ColorScheme.Dark
+    size = QFontMetrics(app.font()).height()
+    # Many lists are in the fixed-pitch font, whose lines are the shorter.
+    in_a_list = min(size, QFontMetrics(fonts.mono()).height())
+    wanted = tick_box_sheet(size, in_a_list, _style, dark)
     if app.styleSheet() != wanted:
         app.setStyleSheet(wanted)
 

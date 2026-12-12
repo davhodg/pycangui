@@ -105,6 +105,8 @@ PLOT_KEYS_DESCRIPTION = (
     "of the time in view, Shift with them a tenth, Ctrl with them to the previous "
     "or next sample of a plotted signal."
 )
+#: Room round the plot, in pixels: left, top, right, bottom. See PlotView.
+PLOT_MARGINS = (3, 3, 3, 8)
 #: How far Left and Right move a cursor, as shares of the time in view.
 CURSOR_STEP, CURSOR_BIG_STEP = 1 / 100, 1 / 10
 #: The cursor being moved from the keyboard is drawn solid, the other dashed,
@@ -231,6 +233,10 @@ class PlotView(QWidget):
         self.plot.setObjectName("plot")
         self.plot.setAccessibleName("Signal plot")
         self.plot.setAccessibleDescription(PLOT_KEYS_DESCRIPTION)
+        # pyqtgraph lays the plot out to the widget's full size, the border
+        # below included, and hangs the bottom label under its axis: without
+        # room for both, "time" lost its lower edge.
+        self.plot.getPlotItem().layout.setContentsMargins(*PLOT_MARGINS)
         # Focus shown, since the keys move the cursors only while it has it.
         # The border is there unfocused too, so focusing does not shift the plot.
         self.plot.setStyleSheet(
@@ -262,6 +268,7 @@ class PlotView(QWidget):
         self._make_right_axis()
 
         self.window_s = QDoubleSpinBox()
+        self.window_s.setAccessibleName("Seconds shown")
         self.window_s.setRange(0.5, 3600)
         self.window_s.setValue(10)
         self.window_s.setSuffix(" s")
@@ -281,6 +288,7 @@ class PlotView(QWidget):
         self._all = False
         self._all_range: tuple[float, float] | None = None
         self.time = QComboBox()
+        self.time.setAccessibleName("Time shown")
         self.time.addItems(TIME_CHOICES)
         self.time.setToolTip(TIME_TIP)
         for index, tip in enumerate(TIME_ITEM_TIPS):
@@ -292,6 +300,7 @@ class PlotView(QWidget):
         self.slow = QCheckBox(SLOW_LABEL, self)
         self.slow.toggled.connect(self._on_slow)
         self.display = display_choice(self.pause, self.slow, DISPLAY_TIP, DISPLAY_ITEM_TIPS)
+        self.display.setAccessibleName("Plot refresh")
         # The two things done to the samples held, side by side: out to a
         # file, or thrown away. Export is for every signal, plotted or not.
         self.export = icons.beside(QPushButton("Export..."), icons.EXPORT)

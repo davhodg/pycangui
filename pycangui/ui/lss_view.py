@@ -148,6 +148,7 @@ class LssView(QWidget):
         row3.addStretch()
 
         self.output = QPlainTextEdit()
+        self.output.setAccessibleName("LSS log")
         self.output.setReadOnly(True)
         self.output.setFont(fonts.mono())
         self.output.setMaximumBlockCount(500)

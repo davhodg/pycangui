@@ -350,18 +350,21 @@ class XcpView(QWidget):
         # setting: it would be sent to whatever happens to answer on it,
         # and it would label frames in the trace as XCP that are not.
         self.cmd_id = QLineEdit(_as_written(cfg, "cmd_id"))
+        self.cmd_id.setAccessibleName("Tx ID")
         self.cmd_id.setPlaceholderText("none")
         self.cmd_id.setToolTip(ID_TIP)
         self.cmd_id.setFont(mono)
         self.cmd_id.setFixedWidth(fonts.width_for(self.cmd_id, "1FFFFFFF"))
         self.cmd_id.textChanged.connect(lambda _t: self._ids_changed())
         self.res_id = QLineEdit(_as_written(cfg, "res_id"))
+        self.res_id.setAccessibleName("Rx ID")
         self.res_id.setPlaceholderText("none")
         self.res_id.setToolTip(ID_TIP)
         self.res_id.setFont(mono)
         self.res_id.setFixedWidth(fonts.width_for(self.res_id, "1FFFFFFF"))
         self.res_id.textChanged.connect(lambda _t: self._ids_changed())
         self.station = QLineEdit(str(cfg.get("station", "1")))
+        self.station.setAccessibleName("Station")
         self.station.setToolTip(STATION_TIP)
         self.station.setFont(mono)
         self.station.setFixedWidth(fonts.width_for(self.station, "FFFF"))
@@ -394,6 +397,7 @@ class XcpView(QWidget):
             icons.LOGIN,
         )
         self.engine_box = QComboBox()
+        self.engine_box.setAccessibleName("Engine")
         self.engine_box.setToolTip(ENGINE_TIP)
         for spec in _specs("xcp"):
             self.engine_box.addItem(spec.name, spec.name)
@@ -429,6 +433,7 @@ class XcpView(QWidget):
 
         # --- parameter tree -----------------------------------------------------
         self.tree = QTreeWidget()
+        self.tree.setAccessibleName("Parameters")
         self.tree.setItemDelegate(TickCells(self.tree))
         self.tree.setHeaderLabels(["Parameter", "Kind", "Type", "Value", "Unit", "Plot", "Rate"])
         self.tree.headerItem().setToolTip(RATE_COLUMN, RATE_TIP)
@@ -492,6 +497,7 @@ class XcpView(QWidget):
         # wanted is known by name or by address. Same shape as the CANopen
         # pane's object filter, because it is the same problem.
         self.search = QLineEdit()
+        self.search.setAccessibleName("Filter parameters")
         self.search.setPlaceholderText("filter parameters...")
         self.search.setToolTip(
             "Match on the name, the address, the type or the unit; several\n"
@@ -503,6 +509,7 @@ class XcpView(QWidget):
         # The file's own way of sorting its parameters: a GROUP or a FUNCTION,
         # with the groups inside it. Shown only for a file that has some.
         self.group_box = QComboBox()
+        self.group_box.setAccessibleName("Group")
         self.group_box.setToolTip(GROUP_TIP)
         self.group_box.currentIndexChanged.connect(lambda _i: self._apply_filter())
         #: The parameters in the group chosen, or None for all of them.
@@ -583,6 +590,7 @@ class XcpView(QWidget):
         row.addWidget(self.daq_btn)
 
         self.output = QPlainTextEdit()
+        self.output.setAccessibleName("XCP log")
         self.output.setReadOnly(True)
         self.output.setFont(mono)
         self.output.setMaximumBlockCount(1000)

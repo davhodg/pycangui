@@ -212,6 +212,7 @@ class TraceView(QWidget):
             ctx.settings,
             "trace.rows",
         )
+        self.table.setAccessibleName("CAN trace, in order of arrival")
         self.latest_table = _table(
             self._latest_proxy,
             mono,
@@ -220,6 +221,7 @@ class TraceView(QWidget):
             ctx.settings,
             "trace.latest",
         )
+        self.latest_table.setAccessibleName("CAN trace, latest of each message")
         self.latest_table.setSortingEnabled(True)
         self.latest_table.sortByColumn(0, Qt.AscendingOrder)
 
@@ -228,6 +230,7 @@ class TraceView(QWidget):
         self.stack.addWidget(self.latest_table)
 
         self.mode = QComboBox()
+        self.mode.setAccessibleName("Trace order")
         self.mode.setToolTip(
             "Chronological lists every frame as it arrives.\n"
             "Latest per ID keeps one row per identifier, showing its newest\n"
@@ -251,11 +254,16 @@ class TraceView(QWidget):
         self._slow_timer = QTimer(self, interval=SLOW_MS, timeout=self._flush)
         self.slow.toggled.connect(self._on_slow)
         self.display = display_choice(self.pause, self.slow, DISPLAY_TIP, DISPLAY_ITEM_TIPS)
+        self.display.setAccessibleName("Trace refresh")
 
         self.search = QLineEdit()
-        self.search.setPlaceholderText("filter: id, name, channel or data...")
+        self.search.setAccessibleName("Filter the trace")
+        hint = "filter: id, name, channel or data..."
+        self.search.setPlaceholderText(hint)
         self.search.setClearButtonEnabled(True)
-        self.search.setMaximumWidth(260)
+        # The hint, and the clear button, which is as wide as the box is tall.
+        clear = self.search.sizeHint().height()
+        self.search.setMaximumWidth(fonts.width_for(self.search, hint) + clear)
         self.search.textChanged.connect(self._on_search)
 
         self.count_label = QLabel("")

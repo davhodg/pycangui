@@ -111,6 +111,7 @@ class FirmwareTab(QWidget):
         self.node = QLabel("")
         self.node.setToolTip("The node selected in the list above.")
         self.program = QSpinBox()
+        self.program.setAccessibleName("Program")
         self.program.setRange(1, 127)
         self.program.setToolTip(
             "Which program on the device. CiA 302-3 numbers them from 1, and\n"
@@ -118,6 +119,7 @@ class FirmwareTab(QWidget):
         )
 
         self.path = QLineEdit()
+        self.path.setAccessibleName("Image file")
         self.path.setPlaceholderText("Intel HEX, S-record or binary...")
         self.path.editingFinished.connect(self._reload_image)
         browse = icons.beside(QPushButton("Browse..."), icons.BROWSE)
@@ -130,10 +132,12 @@ class FirmwareTab(QWidget):
         picked.addWidget(browse)
 
         self.transfer = QComboBox()
+        self.transfer.setAccessibleName("Transfer")
         self.transfer.addItems(TRANSFERS)
         self.transfer.setToolTip(TRANSFER_TIP)
         remember(ctx, TRANSFER_KEY, self.transfer)
         self.patience = QSpinBox()
+        self.patience.setAccessibleName("Programming timeout")
         self.patience.setRange(1, 300)
         self.patience.setValue(PROGRAMMING_TIMEOUT_S)
         self.patience.setSuffix(" s")

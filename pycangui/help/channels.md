@@ -200,7 +200,8 @@ Each carries a **Do not ask me this again on this machine** tick box.
 
 ## Recording and replay
 
-**Record** and **Replay** sit together on the toolbar. Record writes every
+**Record** and **Replay** sit together on the toolbar, and Record is in the
+*File* menu too. Record writes every
 connected channel to a log file -- `.blf` (Vector binary), `.asc` (Vector
 ASCII), `.trc` (PEAK), `.log` (candump), `.csv` or `.db` (SQLite); the format
 follows the file extension, and each frame is tagged with the channel it

@@ -179,6 +179,7 @@ class J1939View(QWidget):
 
         # --- nodes ---------------------------------------------------------------
         self.nodes = QTreeWidget()
+        self.nodes.setAccessibleName("Nodes")
         self.nodes.setHeaderLabels(["SA", "NAME", "Decoded", "Last seen"])
         self.nodes.setRootIsDecorated(False)
         self.nodes.setFont(mono)
@@ -186,6 +187,7 @@ class J1939View(QWidget):
 
         # --- faults ----------------------------------------------------------------
         self.faults = QTreeWidget()
+        self.faults.setAccessibleName("Faults")
         self.faults.setHeaderLabels(
             ["SA", "Kind", "Lamps", "SPN", "SPN name", "FMI", "Failure mode", "OC"]
         )
@@ -195,6 +197,7 @@ class J1939View(QWidget):
 
         # --- messages ----------------------------------------------------------------
         self.messages = QTreeWidget()
+        self.messages.setAccessibleName("Messages")
         self.messages.setHeaderLabels(["PGN", "SA", "Len", "Data"])
         self.messages.setRootIsDecorated(False)
         self.messages.setFont(mono)

@@ -324,6 +324,7 @@ class MainWindow(QMainWindow):
         #: torn down on the way out is not reported as if somebody did it.
         self._closing = False
         self.log = QPlainTextEdit()
+        self.log.setAccessibleName("Event Log")
         self.log.setReadOnly(True)
         # Everything is kept, however long the session: the line that matters
         # is often the first of a thousand, and a log that drops its oldest
@@ -391,6 +392,8 @@ class MainWindow(QMainWindow):
         self.record_action.setCheckable(True)
         self.record_action.setToolTip("Record every connected channel to a log file")
         self.record_action.toggled.connect(self._toggle_record)
+        # Reached with Tab like the buttons beside it: a toolbar's own are not.
+        self.connect_bar.widgetForAction(self.record_action).setFocusPolicy(Qt.TabFocus)
         self.replay = ReplayAction(self.connect_bar, self.channels, self.ctx, self.confirm)
 
         self.canopen = CanopenManager(self.bus, self.hooks)
@@ -574,6 +577,12 @@ class MainWindow(QMainWindow):
             "values and XCP measurements alike. Recording writes raw CAN,\n"
             "which means decoding it again elsewhere to get back what is\n"
             "already on screen here."
+        )
+        # Here as well as on the toolbar, which at large text runs out of
+        # room and puts it behind its arrow. Its words change instead of a
+        # tick: no menu has both ticks and icons.
+        self.record_item = icons.beside(
+            file_menu.addAction("Record...", self.record_action.toggle), icons.RECORD
         )
         file_menu.addSeparator()
         self.scripts_menu = ScriptsMenu(self, self.ctx)
@@ -2794,6 +2803,7 @@ class MainWindow(QMainWindow):
         self.record_action.setChecked(recording)
         self.record_action.setText("Recording..." if recording else "Record")
         self.record_action.blockSignals(False)
+        self.record_item.setText("Stop recording" if recording else "Record...")
         if recording:
             self.events.information(f"Recording to {path}")
         else:

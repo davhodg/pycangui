@@ -5,9 +5,16 @@
 import pytest
 from PySide6.QtCore import QCoreApplication, QSettings, Qt
 from PySide6.QtGui import QFont, QFontMetrics
-from PySide6.QtWidgets import QCheckBox, QStyle, QStyleOptionButton
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QStyle,
+    QStyleOptionButton,
+    QStyleOptionViewItem,
+    QTreeWidget,
+    QTreeWidgetItem,
+)
 
-from pycangui.ui import theme
+from pycangui.ui import fonts, theme
 
 
 @pytest.fixture
@@ -121,29 +128,97 @@ def test_switching_on_windows_10_changes_colours_not_the_style(app):
     assert app.hints.asked[-1] == Qt.ColorScheme.Light
 
 
+def drawn_here(app) -> bool:
+    """Whether the tick is pycangui's own, rather than the style's."""
+    return "::indicator:checked" in app.styleSheet()
+
+
 def test_unticked_boxes_are_outlined_where_the_dark_style_hides_them(app):
     """Reported on Windows 10 in the dark: a tick box in a list could not be
     seen until it was ticked. Fusion draws it a shade darker than what is
     behind it."""
     app = App(style="windowsvista")
     theme.apply(theme.DARK, app)
-    assert theme.TICK_BOX_OUTLINE in app.styleSheet()
+    assert drawn_here(app)
     assert "QCheckBox::indicator" in app.styleSheet()
 
     theme.apply(theme.LIGHT, app)
-    assert theme.TICK_BOX_OUTLINE not in app.styleSheet(), "in the light it is drawn well enough"
+    assert not drawn_here(app), "in the light it is drawn well enough"
     assert "QCheckBox::indicator" in app.styleSheet()
     assert app.style().name() == "fusion", "and the style is still the one it was"
 
     theme.apply(theme.DARK, app)
-    assert theme.TICK_BOX_OUTLINE in app.styleSheet()
+    assert drawn_here(app)
 
 
 def test_a_style_that_draws_them_itself_is_left_alone(app):
-    app = App(style="windows11", system=Qt.ColorScheme.Dark)
+    app = App(style="macos", system=Qt.ColorScheme.Dark)
     theme.apply(theme.DARK, app)
-    assert theme.TICK_BOX_OUTLINE not in app.styleSheet()
+    assert not drawn_here(app)
     assert "QCheckBox::indicator" in app.styleSheet()
+
+
+@pytest.mark.parametrize("choice", [theme.LIGHT, theme.DARK])
+def test_windows_11_has_its_tick_drawn_here(choice, app):
+    """Its own is the same size however large the box is."""
+    app = App(style="windows11")
+    theme.apply(choice, app)
+    assert drawn_here(app)
+
+
+def _tick_across(app, size):
+    """How wide the tick in a box of this size is drawn."""
+    app.setStyleSheet(theme.tick_box_sheet(size, size, "fusion", True))
+    box = QCheckBox()
+    box.setChecked(True)
+    box.resize(box.sizeHint())
+    image = box.grab().toImage()
+    fill = box.palette().accent().color().name()
+    marked = [
+        x
+        for x in range(3, size - 3)
+        for y in range(3, size - 3)
+        if image.pixelColor(x, y).name() != fill
+    ]
+    return max(marked) - min(marked)
+
+
+def test_the_tick_grows_with_its_box(app):
+    """Reported: the box grew with the text and the tick in it did not."""
+    original = app.styleSheet()
+    try:
+        assert _tick_across(app, 32) >= 1.6 * _tick_across(app, 16)
+    finally:
+        app.setStyleSheet(original)
+
+
+@pytest.mark.parametrize("scale", [1, 1.5, 2])
+@pytest.mark.parametrize("choice", [theme.LIGHT, theme.DARK])
+def test_a_box_in_a_list_fits_its_row(app, monkeypatch, choice, scale):
+    """Reported: rows are as tall as their text, and a taller box was cut off."""
+    monkeypatch.setattr(theme, "opaque_cell_editors", lambda: None)
+    original_font, original_sheet = QFont(app.font()), app.styleSheet()
+    try:
+        font = QFont(original_font)
+        font.setPointSizeF(original_font.pointSizeF() * scale)
+        app.setFont(font)
+        theme.apply(choice, app)
+        for own in (app.font(), fonts.mono()):
+            tree = QTreeWidget()
+            tree.setFont(own)
+            item = QTreeWidgetItem(["x"])
+            item.setCheckState(0, Qt.Checked)
+            tree.addTopLevelItem(item)
+            option = QStyleOptionViewItem()
+            option.initFrom(tree)
+            option.features |= QStyleOptionViewItem.HasCheckIndicator
+            option.rect = tree.visualItemRect(item)
+            box = tree.style().subElementRect(QStyle.SE_ItemViewItemCheckIndicator, option, tree)
+            assert 0 < box.height() <= option.rect.height()
+    finally:
+        theme.apply(theme.SYSTEM, app)
+        app.setFont(original_font)
+        app.setStyleSheet(original_sheet)
 
 
 @pytest.mark.parametrize("choice", [theme.SYSTEM, theme.LIGHT, theme.DARK])
@@ -180,7 +255,6 @@ def test_all_tick_box_indicators_follow_application_font(app, monkeypatch):
                 "QGroupBox::indicator",
             ):
                 assert selector in app.styleSheet()
-            assert f"width: {size}px; height: {size}px" in app.styleSheet()
     finally:
         app.setFont(original_font)
         app.setStyleSheet(original_sheet)

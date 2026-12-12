@@ -507,6 +507,7 @@ class TxView(QWidget):
         self._loading = False
 
         self.tree = _Rows()
+        self.tree.setAccessibleName("Messages to transmit")
         self.tree.setDragDropMode(QAbstractItemView.InternalMove)
         self.tree.dropped.connect(lambda to: self.move_rows(self._selected_rows(), to))
         self.tree.setHeaderLabels(HEADERS)

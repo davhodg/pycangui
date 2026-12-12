@@ -187,6 +187,7 @@ class AsciiView(QWidget):
         self._loading = False
 
         self.id_edit = QLineEdit()
+        self.id_edit.setAccessibleName("Id in hex")
         self.id_edit.setFont(fonts.mono())
         self.id_edit.setFixedWidth(fonts.width_for(self.id_edit, "1FFFFFFF"))
         self.id_edit.setPlaceholderText("id (hex)")
@@ -204,10 +205,12 @@ class AsciiView(QWidget):
         self.send_disable.setToolTip(DISABLE_TIP)
         self.send_disable.clicked.connect(lambda: self.send(False))
         self.name_edit = QLineEdit()
+        self.name_edit.setAccessibleName("Name")
         self.name_edit.setPlaceholderText("name (optional)")
         self.name_edit.setFixedWidth(fonts.width_for(self.name_edit, "name (optional) "))
         self.name_edit.editingFinished.connect(self._on_changed)
         self.skip = QSpinBox()
+        self.skip.setAccessibleName("Bytes to skip")
         self.skip.setRange(0, 63)
         self.skip.setToolTip(SKIP_TIP)
         self.skip.valueChanged.connect(lambda _v: self._on_changed())
@@ -228,6 +231,7 @@ class AsciiView(QWidget):
         bar.addWidget(clear)
 
         self.text = clear_menu.add(QPlainTextEdit(), ctx, "ASCII log")
+        self.text.setAccessibleName("ASCII log")
         self.text.setReadOnly(True)
         self.text.setFont(fonts.mono())
         self.text.setMaximumBlockCount(MAX_LINES)

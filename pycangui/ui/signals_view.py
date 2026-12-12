@@ -151,6 +151,7 @@ class SignalsView(QWidget):
         self._stretches: dict[str, tuple[tuple, object]] = {}
 
         self.tree = QTreeWidget()
+        self.tree.setAccessibleName("Signals")
         self.tree.setItemDelegate(TickCells(self.tree))
         self.tree.setHeaderLabels(HEADERS)
         self.tree.headerItem().setToolTip(PLOT, Y1_TIP)
@@ -173,6 +174,7 @@ class SignalsView(QWidget):
         self.tree.itemChanged.connect(self._on_item_changed)
 
         self.search = QLineEdit()
+        self.search.setAccessibleName("Filter signals")
         self.search.setPlaceholderText("filter signals...")
         self.search.textChanged.connect(self._apply_search)
         # Plotting and unplotting several at once is on the right-click,
