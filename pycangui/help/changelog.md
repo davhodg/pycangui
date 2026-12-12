@@ -9,6 +9,10 @@ since the last version, and comes out in the next one.
 
 ## [Unreleased]
 
+### Fixed
+
+- A second, empty box no longer appears beside a tick box when its cell is clicked, in the transmit list and the other lists.
+
 ## [0.8.0] - 2026-12-07
 
 ### Added

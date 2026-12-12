@@ -12,10 +12,12 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from PySide6.QtWidgets import QStyledItemDelegate, QWidget
+from PySide6.QtWidgets import QWidget
+
+from pycangui.ui.tick_cells import TickCells
 
 
-class EditColumns(QStyledItemDelegate):
+class EditColumns(TickCells):
     """Open an editor in these columns only; the rest stay as they are drawn."""
 
     def __init__(self, columns: Iterable[int], parent: QWidget | None = None) -> None:

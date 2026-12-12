@@ -34,6 +34,7 @@ from PySide6.QtWidgets import (
 from pycangui.ui import fonts, icons
 from pycangui.ui.buttons import SplitButton
 from pycangui.ui.confirm import Confirmations
+from pycangui.ui.tick_cells import TickCells
 from pycangui.xcp import CalPage
 from pycangui.xcp.manager import XcpManager
 
@@ -67,6 +68,7 @@ class PagesTab(QWidget):
         self.manager = manager
         self.confirm = confirm
         self.tree = QTreeWidget()
+        self.tree.setItemDelegate(TickCells(self.tree))
         self.tree.setFont(fonts.mono())
         self.tree.setRootIsDecorated(False)
         self.tree.setSelectionMode(QAbstractItemView.SingleSelection)

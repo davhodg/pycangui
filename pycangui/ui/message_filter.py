@@ -32,6 +32,7 @@ from pycangui.core.channels import Channels
 from pycangui.core.context import Context
 from pycangui.core.filters import Rule, accepts, from_saved, full_mask, to_saved
 from pycangui.ui import icons
+from pycangui.ui.tick_cells import TickCells
 
 COLUMNS = ("ID", "Mask", "29-bit")
 
@@ -152,6 +153,7 @@ class MessageFilterDialog(QDialog):
         warning.setStyleSheet("color: #a05000; font-weight: bold;")
 
         self.table = QTableWidget(0, len(COLUMNS))
+        self.table.setItemDelegate(TickCells(self.table))
         self.table.setHorizontalHeaderLabels(list(COLUMNS))
         self.table.verticalHeader().setVisible(False)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)

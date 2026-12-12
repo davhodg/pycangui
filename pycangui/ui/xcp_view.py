@@ -39,6 +39,7 @@ from pycangui.ui.column_widths import ColumnWidths
 from pycangui.ui.confirm import Confirmations
 from pycangui.ui.file_watch import FileWatch
 from pycangui.ui.persist import remember
+from pycangui.ui.tick_cells import TickCells
 from pycangui.ui.xcp_pages import PagesTab
 from pycangui.ui.xcp_sets import SetActions
 from pycangui.ui.xcp_table import TableWindow
@@ -428,6 +429,7 @@ class XcpView(QWidget):
 
         # --- parameter tree -----------------------------------------------------
         self.tree = QTreeWidget()
+        self.tree.setItemDelegate(TickCells(self.tree))
         self.tree.setHeaderLabels(["Parameter", "Kind", "Type", "Value", "Unit", "Plot", "Rate"])
         self.tree.headerItem().setToolTip(RATE_COLUMN, RATE_TIP)
         # Only for a slave with DAQ lists: anything else is polled, and a

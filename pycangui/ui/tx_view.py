@@ -53,7 +53,6 @@ from PySide6.QtWidgets import (
     QMenu,
     QPushButton,
     QStyle,
-    QStyledItemDelegate,
     QStyleOptionViewItem,
     QTreeWidget,
     QTreeWidgetItem,
@@ -71,6 +70,7 @@ from pycangui.core.tx_fields import Checksum, Counter
 from pycangui.ui import fonts, icons, theme
 from pycangui.ui.column_widths import ColumnWidths
 from pycangui.ui.confirm import Confirmations, is_real
+from pycangui.ui.tick_cells import TickCells
 from pycangui.ui.tx_fields_dialog import TxFieldsDialog
 
 COL_NAME, COL_ID, COL_FD, COL_DATA, COL_PERIOD, COL_CYCLIC, COL_UNIT, COL_FIELDS = range(8)
@@ -179,7 +179,7 @@ def _when_released(context: QWidget, then) -> None:
     then()
 
 
-class _OnlyWhatIsTheRows(QStyledItemDelegate):
+class _OnlyWhatIsTheRows(TickCells):
     """Opens an editor only on the cells ``editable_columns`` allows.
 
     Qt's editable flag is for a whole row, and these rows are editable in one

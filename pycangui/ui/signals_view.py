@@ -28,6 +28,7 @@ from pycangui.core.named_values import shown
 from pycangui.core.signals import SignalHub
 from pycangui.ui import fonts
 from pycangui.ui.column_widths import ColumnWidths
+from pycangui.ui.tick_cells import TickCells
 
 ROLE_KEY = Qt.UserRole
 
@@ -150,6 +151,7 @@ class SignalsView(QWidget):
         self._stretches: dict[str, tuple[tuple, object]] = {}
 
         self.tree = QTreeWidget()
+        self.tree.setItemDelegate(TickCells(self.tree))
         self.tree.setHeaderLabels(HEADERS)
         self.tree.headerItem().setToolTip(PLOT, Y1_TIP)
         self.tree.headerItem().setToolTip(RIGHT, Y2_TIP)
