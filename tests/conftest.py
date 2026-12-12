@@ -216,10 +216,20 @@ def _drain_qt_events(monkeypatch):
     _THREADS.clear()
     # Fixtures tear down after this point, so deliver what is already queued
     # first, then let go of anything unreferenced before the next test.
+    #
+    # With the collector held off until the queue is empty. A plot a test let
+    # go of is garbage whose scene still has an update queued: delivering it
+    # calls the plot's Python, and a collection starting there destroys the
+    # scene while Qt is inside it, which aborts the process. Only a test lets
+    # go of a plot like that; in the application a window owns it.
     instance = QCoreApplication.instance()
     if instance is not None:
-        for _ in range(3):
-            instance.processEvents()
+        gc.disable()
+        try:
+            for _ in range(3):
+                instance.processEvents()
+        finally:
+            gc.enable()
     # Everything, not only the young generations. Collecting generations 0
     # and 1 is much cheaper -- a full collect walks the session's QApplication
     # and every imported module, and cost 78s against 48s for the suite -- but
