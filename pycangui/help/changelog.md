@@ -23,6 +23,7 @@ since the last version, and comes out in the next one.
 - A cyclic message that cannot be sent, as with no other node on the bus, keeps trying and is warned of once, rather than stopping and being reported as a bug in pycangui.
 - A second, empty box no longer appears beside a tick box when its cell is clicked, in the transmit list and the other lists.
 - Tick boxes: the tick grows with the text on Windows 11, boxes in lists are no longer cut off, and an unticked one in the dark is no longer blue on Windows 10 and Linux.
+- The icons on buttons, and the channels' status dots, grow with the text.
 - Signals and Plot: the bottom of the time axis's label is no longer cut off.
 - Text cut off at large sizes: the trace's filter box, the UDS padding box, active faults, and the preview of a counter or checksum.
 - Accessibility: every control in pycangui's own panes has a name a screen reader can say.

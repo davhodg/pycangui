@@ -17,7 +17,6 @@ from PySide6.QtWidgets import (
     QInputDialog,
     QLabel,
     QPushButton,
-    QStyle,
     QToolBar,
 )
 
@@ -102,10 +101,10 @@ class ConnectBar(QToolBar):
         self.setMovable(False)
         # A toolbar shows an action with an icon as the icon alone; the word stays.
         self.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
-        # And as small as a button's: a toolbar's own size made Record and
-        # Replay larger than Connect beside them.
-        small = self.style().pixelMetric(QStyle.PM_SmallIconSize)
-        self.setIconSize(QSize(small, small))
+        # And the size of a button's, which is the text's (theme.icon_sheet): a
+        # toolbar's own size made Record and Replay larger than Connect.
+        size = fonts.text_height()
+        self.setIconSize(QSize(size, size))
         self.channels = channels
         self.ctx = ctx
         self._loading = False

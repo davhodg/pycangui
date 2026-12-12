@@ -16,12 +16,14 @@ from PySide6.QtWidgets import (
     QComboBox,
     QLineEdit,
     QPlainTextEdit,
+    QPushButton,
     QTextEdit,
+    QToolButton,
     QWidget,
 )
 
 from pycangui.core.signals import SignalHub
-from pycangui.ui import folders, fonts
+from pycangui.ui import folders, fonts, theme
 from pycangui.ui.pane_bar import PaneBar
 from pycangui.ui.plot_view import PlotView
 
@@ -147,3 +149,16 @@ def test_the_time_axis_label_is_wholly_in_view(app, scale):
         view.close()
     finally:
         app.setFont(original)
+
+
+def test_a_buttons_icon_grows_with_the_text(app):
+    original = app.styleSheet()
+    try:
+        for size in (16, 32):
+            app.setStyleSheet(theme.icon_sheet(size))
+            for kind in (QPushButton, QToolButton):
+                button = kind()
+                button.ensurePolished()
+                assert button.iconSize().height() == size
+    finally:
+        app.setStyleSheet(original)

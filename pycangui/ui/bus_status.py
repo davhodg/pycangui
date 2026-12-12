@@ -27,7 +27,7 @@ from pycangui.core import bus_health
 from pycangui.core.channels import Channels
 from pycangui.core.context import Context
 from pycangui.core.filters import describe
-from pycangui.ui import icons, message_filter
+from pycangui.ui import fonts, icons, message_filter
 from pycangui.ui.message_filter import (
     BLINK_MS,
     FILTER_TIP,
@@ -43,7 +43,8 @@ COLOURS = {
     bus_health.BUS_OFF: "#d32f2f",
 }
 
-DOT_SIZE = 12
+#: How wide a channel's dot is, as a share of the height of its words.
+DOT_SIZE = 0.75
 
 RECOVER_TIP = (
     "Restart this channel's CAN controller.\n\n"
@@ -54,7 +55,8 @@ RECOVER_TIP = (
 )
 
 
-def dot(colour: str, size: int = DOT_SIZE) -> QIcon:
+def dot(colour: str) -> QIcon:
+    size = round(fonts.text_height() * DOT_SIZE)
     pixmap = QPixmap(size, size)
     pixmap.fill(Qt.transparent)
     painter = QPainter(pixmap)

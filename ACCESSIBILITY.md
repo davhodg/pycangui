@@ -42,6 +42,7 @@ Checked means tried by the maintainer, on Windows 11. Each line says how.
   cursors, and not what is plotted. The values it draws are in the list beside it, and
   *Export...* writes them to a file.
 - At 200 % text several panes, CANopen and Database the most, are wider than many screens.
+- The icons in menus stay the same size however large the text is. The words beside them grow.
 - At 150 % text and above, the highlight on a selected cell that has both a tick box and text
   covers the edge of the box.
 

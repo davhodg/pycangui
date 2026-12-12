@@ -16,7 +16,7 @@ from PySide6.QtCore import QSettings
 
 from pycangui.core import bus_health as h
 from pycangui.core.bus import BusManager
-from pycangui.ui.bus_status import COLOURS, DOT_SIZE
+from pycangui.ui.bus_status import COLOURS
 from pycangui.ui.main_window import MainWindow
 
 
@@ -246,7 +246,7 @@ def test_nothing_to_recover_when_not_connected(bus):
 
 # --- the status bar -------------------------------------------------------------------
 def dot_colour(indicator):
-    image = indicator.icon().pixmap(DOT_SIZE, DOT_SIZE).toImage()
+    image = indicator.icon().pixmap(16, 16).toImage()
     return image.pixelColor(image.width() // 2, image.height() // 2).name()
 
 

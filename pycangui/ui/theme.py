@@ -93,13 +93,13 @@ def apply(choice: str, app: QApplication | None = None) -> None:
         hints.setColorScheme(Qt.ColorScheme.Dark)
     else:
         hints.unsetColorScheme()
-    draw_tick_boxes(app)
+    size_to_text(app)
     opaque_cell_editors()
     if id(app) not in _followed:
         # Matching the system, the scheme changes when the system's does.
         _followed.add(id(app))
-        hints.colorSchemeChanged.connect(lambda _scheme: draw_tick_boxes(app))
-        app.fontChanged.connect(lambda _font: draw_tick_boxes(app))
+        hints.colorSchemeChanged.connect(lambda _scheme: size_to_text(app))
+        app.fontChanged.connect(lambda _font: size_to_text(app))
 
 
 def style_name(app: QApplication | None = None) -> str:
@@ -164,13 +164,22 @@ def tick_box_sheet(size: int, in_a_list: int, style: str, dark: bool) -> str:
     )
 
 
-def draw_tick_boxes(app: QApplication) -> None:
-    """Size every tick box, and the tick in it, with the text."""
+def icon_sheet(size: int) -> str:
+    """The style sheet for the icon beside a button's word to be as tall as it.
+
+    Not a menu's: Qt makes room there for the size asked for, and draws the
+    icon at its own.
+    """
+    return f"QPushButton, QToolButton, QToolBar {{ icon-size: {size}px; }}"
+
+
+def size_to_text(app: QApplication) -> None:
+    """Size every tick box, the tick in it, and every button's icon with the text."""
     dark = app.styleHints().colorScheme() == Qt.ColorScheme.Dark
     size = QFontMetrics(app.font()).height()
     # Many lists are in the fixed-pitch font, whose lines are the shorter.
     in_a_list = min(size, QFontMetrics(fonts.mono()).height())
-    wanted = tick_box_sheet(size, in_a_list, _style, dark)
+    wanted = f"{tick_box_sheet(size, in_a_list, _style, dark)} {icon_sheet(size)}"
     if app.styleSheet() != wanted:
         app.setStyleSheet(wanted)
 
