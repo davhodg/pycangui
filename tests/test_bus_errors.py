@@ -8,6 +8,7 @@ import can
 import pytest
 
 from pycangui.core.bus import BusManager
+from pycangui.core.bus_error import NO_ACK
 from pycangui.core.classify import ERROR_GROUP, GROUPS
 from pycangui.core.context import Context
 from pycangui.core.hooks import Hooks
@@ -46,6 +47,20 @@ def test_an_error_frame_reaches_the_trace_in_its_own_group(app, bus, tmp_path, m
     assert [f.error for f in seen] == [False, True]
     assert seen[1].group == ERROR_GROUP and seen[1].kind == "Bus error"
     assert seen[0].group != ERROR_GROUP, "ordinary traffic is untouched"
+    view.deleteLater()
+
+
+def test_the_trace_says_which_kind_of_error_where_the_adapter_does(app, bus, tmp_path, monkeypatch):
+    monkeypatch.setenv("PYCANGUI_HOME", str(tmp_path))
+    view = TraceView(Hooks(Context(log=print)), Context(log=print))
+    bus.frames.connect(view.on_frames)
+    bus._collector._interface = "pcan"
+    unacknowledged = can.Message(is_error_frame=True, arbitration_id=8, data=[0, 0x19, 0, 128])
+    bus._collector.on_message_received(unacknowledged)
+    pump(app, bus)
+
+    (row,) = (view.model.index(r, 4).data() for r in range(view.model.rowCount()))
+    assert NO_ACK in row
     view.deleteLater()
 
 
@@ -97,7 +112,7 @@ def test_the_log_says_when_error_frames_start_and_stop(app, bus):
 def test_a_state_change_is_reported(app, bus, monkeypatch):
     """Bus-off is the case that looks exactly like an idle bus otherwise."""
     notes = []
-    bus.note.connect(notes.append)
+    bus.error.connect(notes.append)
     monkeypatch.setattr(type(bus), "_read_state", lambda _self: "ERROR")
     bus._report_health()
     assert notes
@@ -108,7 +123,8 @@ def test_a_state_change_is_reported(app, bus, monkeypatch):
 
 def test_returning_to_active_is_reported_too(app, bus, monkeypatch):
     notes = []
-    bus.note.connect(notes.append)
+    for said in (bus.error, bus.warning, bus.note):
+        said.connect(notes.append)
     monkeypatch.setattr(type(bus), "_read_state", lambda _self: "ERROR")
     bus._report_health()
     monkeypatch.setattr(type(bus), "_read_state", lambda _self: "ACTIVE")

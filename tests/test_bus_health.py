@@ -149,12 +149,15 @@ def test_a_failing_status_query_is_not_a_crash(bus, monkeypatch):
     assert bus.health == h.OK
 
 
-def test_bus_off_is_logged_with_the_way_back(bus, monkeypatch):
-    notes = []
-    bus.note.connect(notes.append)
-    monkeypatch.setattr(type(bus), "_read_state", lambda _self: "ERROR")
-    bus._update_load()
-    assert len(notes) == 1
+def test_error_passive_is_a_warning_bus_off_an_error_and_recovering_neither(bus):
+    said = []
+    bus.error.connect(lambda _text: said.append("error"))
+    bus.warning.connect(lambda _text: said.append("warning"))
+    bus.note.connect(lambda _text: said.append("note"))
+    for health in (h.PASSIVE, h.BUS_OFF, h.OK):
+        bus._frame_health = health
+        bus._report_health()
+    assert said == ["warning", "error", "note"]
 
 
 # --- recovering -----------------------------------------------------------------------

@@ -118,6 +118,9 @@ arrive, but a controller that has gone bus off quietly looks exactly like an
 idle bus. On those adapters, a channel that falls silent after a burst of
 errors is worth suspecting.
 
+The [Event Log](event-log.md) says when a controller goes *error passive*, as a
+warning, or *bus off*, as an error, and when it is back.
+
 **Recover from bus off** is on the menu that opens when you click a channel.
 It restarts the controller: PCAN, Vector and NI adapters through their own
 reset; socketcan with `ip link set <channel> type can restart`, which needs

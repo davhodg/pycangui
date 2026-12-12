@@ -27,7 +27,8 @@ from dataclasses import dataclass
 import can
 from PySide6.QtCore import QObject, QTimer, Signal, Slot
 
-from pycangui.core import bus_health, udp_reach, usb_adapters
+from pycangui.core import bus_error, bus_health, udp_reach, usb_adapters
+from pycangui.core.cyclic_retry import CyclicRetry
 from pycangui.core.detect import (
     coerce_channel,
     needs_channel,
@@ -74,6 +75,8 @@ class Frame:
     checked: str = ""
     #: What that check found wrong, or "" when it was right.
     fault: str = ""
+    #: Which kind of error it reports, where the adapter says: see core.bus_error.
+    error_type: str = ""
 
     @property
     def dlc(self) -> int:
@@ -131,8 +134,9 @@ def stop_task(task) -> str | None:
 class _Collector(can.Listener):
     """Runs on the Notifier thread; just stores frames for the GUI to drain."""
 
-    def __init__(self, channel: str, t0: float) -> None:
+    def __init__(self, channel: str, t0: float, interface: str = "") -> None:
         self._channel = channel
+        self._interface = interface  # which says how its error frames are read
         self._t0 = t0
         self._lock = threading.Lock()
         self._batch: list[Frame] = []
@@ -142,6 +146,8 @@ class _Collector(can.Listener):
         #: Counted as well as listed, so the log can say when a bus starts
         #: and stops producing them without a line per frame.
         self.errors = 0
+        #: The kinds among them, in the order first seen.
+        self._error_types: dict[str, None] = {}
 
     def expect(self, msg: can.Message) -> None:
         """A frame about to be sent, to be known for ours when it comes back."""
@@ -174,9 +180,13 @@ class _Collector(can.Listener):
         with self._lock:
             if frame.error:
                 self.errors += 1
+                if frame.error_type:
+                    self._error_types[frame.error_type] = None
             self._batch.append(frame)
 
     def _to_frame(self, msg: can.Message) -> Frame:
+        error = bool(msg.is_error_frame)
+        data = bytes(msg.data)
         return Frame(
             timestamp=time.monotonic() - self._t0,
             channel=self._channel,
@@ -184,8 +194,11 @@ class _Collector(can.Listener):
             extended=msg.is_extended_id,
             fd=msg.is_fd,
             rx=msg.is_rx,  # python-can marks our own echoed frames is_rx=False
-            data=bytes(msg.data),
-            error=bool(msg.is_error_frame),
+            data=data,
+            error=error,
+            error_type=bus_error.error_type(self._interface, msg.arbitration_id, data)
+            if error
+            else "",
         )
 
     def drain(self) -> list[Frame]:
@@ -193,10 +206,12 @@ class _Collector(can.Listener):
             batch, self._batch = self._batch, []
         return batch
 
-    def take_errors(self) -> int:
+    def take_errors(self) -> tuple[int, list[str]]:
+        """How many error frames since last asked, and the kinds among them."""
         with self._lock:
             count, self.errors = self.errors, 0
-        return count
+            types, self._error_types = list(self._error_types), {}
+        return count, types
 
     def on_error(self, exc: Exception) -> None:
         pass  # reported through Notifier.exception, see BusManager._drain
@@ -275,6 +290,10 @@ class BusManager(QObject):
         self._load_timer.start()
         #: What send_periodic started and has not been stopped, oldest first.
         self._cyclic: list[Cyclic] = []
+        self._retry = CyclicRetry()
+        #: Cyclic messages are failing, and it has been said.
+        self._sends_failing = False
+        self._sends_lost = 0
 
     def now(self) -> float:
         """Seconds on the shared clock: what Frame.timestamp is measured against."""
@@ -371,7 +390,11 @@ class BusManager(QObject):
                 return
         if not self._shared_clock:
             self._t0 = time.monotonic()
-        self._collector = _Collector(self.channel_name, self._t0)
+        self._retry = CyclicRetry()
+        self._retry.attach(self.bus)
+        self._sends_failing = False
+        self._sends_lost = 0
+        self._collector = _Collector(self.channel_name, self._t0, interface)
         if interface in NO_ECHO:
             self._echo_sends(self.bus)
         # Before the notifier starts, so a filtered channel never has a
@@ -714,14 +737,15 @@ class BusManager(QObject):
         serious = bus_health.SEVERITY[bus_health.PASSIVE]
         name = self.channel_name
         if health == bus_health.BUS_OFF:
-            self.note.emit(
-                f"{name}: bus off. The controller has stopped taking part in the bus "
+            # An error is said with the channel's name in front by Channels.
+            self.error.emit(
+                "bus off. The controller has stopped taking part in the bus "
                 "and hears nothing until it is restarted. Fix the cause first -- "
                 "usually the bitrate, the wiring or the termination -- then click "
                 f"{name} in the status bar and choose Recover from bus off."
             )
         elif health == bus_health.PASSIVE:
-            self.note.emit(
+            self.warning.emit(
                 f"{name}: error passive. The controller has counted enough errors to "
                 "stop flagging the ones it sees, and is close to going bus off; check "
                 "the bitrate, the wiring and the termination."
@@ -806,14 +830,15 @@ class BusManager(QObject):
         """
         if self._collector is None:
             return
-        count = self._collector.take_errors()
+        count, types = self._collector.take_errors()
         if count:
             self._error_frames += count
             self._errors_at = now
             if not self._erroring:
                 self._erroring = True
+                said = f" ({', '.join(types)})" if types else ""
                 self.note.emit(
-                    f"{self.channel_name}: error frames on the bus. The controller is "
+                    f"{self.channel_name}: error frames on the bus{said}. The controller is "
                     "rejecting what it sees; check the bitrate, the wiring and the "
                     "termination. They are listed in the trace under Bus errors."
                 )
@@ -822,6 +847,33 @@ class BusManager(QObject):
             self.note.emit(
                 f"{self.channel_name}: error frames stopped ({self._error_frames} in total)"
             )
+
+    def _report_failed_sends(self, now: float) -> None:
+        """Say when cyclic messages stop getting out, and when they do again.
+
+        Once for the channel, not once a message or a period: what stops one
+        stops them all, and they are all still being tried.
+        """
+        failing, over = self._retry.check(now)
+        self._sends_lost += sum(each.lost for each in over)
+        if failing and not self._sends_failing:
+            self._sends_failing = True
+            first = failing[0]
+            which = f"0x{first.task.messages[0].arbitration_id:X}"
+            if len(failing) > 1:
+                which += f" and {len(failing) - 1} more"
+            self.warning.emit(
+                f"{self.channel_name}: cyclic messages are not being sent ({which}): "
+                f"{first.why}. They are still being tried."
+            )
+        elif self._sends_failing and not failing:
+            self._sends_failing = False
+            lost, self._sends_lost = self._sends_lost, 0
+            if any(not each.task.stopped for each in over):
+                self.note.emit(
+                    f"{self.channel_name}: cyclic messages are being sent again "
+                    f"({lost} were not sent)"
+                )
 
     def _quiet_advice(self) -> str:
         """Why a connected channel might have heard nothing, for this channel.
@@ -855,6 +907,7 @@ class BusManager(QObject):
         self._bits = 0
         # Error frames first: whether they are still arriving is part of health.
         self._report_error_frames(now)
+        self._report_failed_sends(now)
         self._report_health()
         self._bits_at = now
 
@@ -864,8 +917,8 @@ class BusManager(QObject):
         batch = self._collector.drain()
         if batch:
             if self.interface == "socketcan":
-                # Only socketcan's error identifiers are flags with a meaning;
-                # another adapter's are its own business.
+                # Only socketcan's error frames say when the controller's
+                # state changes.
                 for f in batch:
                     if f.error:
                         said = bus_health.from_socketcan_error(f.can_id, f.data)

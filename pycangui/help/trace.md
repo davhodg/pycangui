@@ -130,6 +130,10 @@ id first appeared, so **Clear** is how to start the numbers again.
 
 Error frames are rows here like any other frame, under the *Bus errors*
 group, so how many there have been and how fast they are arriving is answered
-by these same columns -- including which identifier is producing them. What
+by these same columns. The **type** of error is in the Kind column where the
+adapter reports it -- *Bus error: no acknowledge*, *bit*, *stuff*, *form*,
+*CRC* or *other*: PCAN, socketcan, candleLight through `gs_usb`, CANsub and
+IXXAT's CAN FD adapters. Elsewhere it is only *Bus error*. IXXAT's other
+adapters put no error frames here; their errors go to the Event Log. What
 the [Event Log](event-log.md) adds is the controller's own state, which is
 not a frame and so cannot be a row.

@@ -474,7 +474,8 @@ class TraceView(QWidget):
                 # group means the Filter menu can hide them, which matters
                 # because a bus in trouble produces them faster than anything
                 # else on the wire.
-                f.kind, f.group = "Bus error", ERROR_GROUP
+                f.kind = f"Bus error: {f.error_type}" if f.error_type else "Bus error"
+                f.group = ERROR_GROUP
                 continue
             kind = self.hooks.call("trace", "frame_kind", f)
             if kind is None:

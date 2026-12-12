@@ -112,6 +112,11 @@ class _Bridge(logging.Handler):
         self._repeats = Repeats()
 
     def emit(self, record: logging.LogRecord) -> None:
+        if record.name == "can.bcm" and record.exc_info:
+            # A cyclic message that could not be sent. The bus keeps it trying
+            # and says so once (core.cyclic_retry); one on a bus that does not
+            # raises as well, and is reported by that.
+            return
         try:
             text = record.getMessage()
         except Exception:  # a broken format string is not worth taking down

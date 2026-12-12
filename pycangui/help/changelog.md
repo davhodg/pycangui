@@ -9,8 +9,17 @@ since the last version, and comes out in the next one.
 
 ## [Unreleased]
 
+### Added
+
+- CAN Trace: the type of a bus error (no acknowledge, bit, stuff, form, CRC), on adapters that report it.
+
+### Changed
+
+- Event Log: a controller going error passive is a warning, and bus off an error.
+
 ### Fixed
 
+- A cyclic message that cannot be sent, as with no other node on the bus, keeps trying and is warned of once, rather than stopping and being reported as a bug in pycangui.
 - A second, empty box no longer appears beside a tick box when its cell is clicked, in the transmit list and the other lists.
 
 ## [0.8.0] - 2026-12-07
