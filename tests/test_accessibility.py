@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 davhodg
-"""What the accessibility review of 10 October found to fix: buttons that are
-a sign and not a word, buttons the keyboard could not reach, and plot text
-that did not grow with the rest."""
+"""What ACCESSIBILITY.md aims for, where a test can tell: controls with names,
+controls the keyboard reaches, and nothing that stays small or is cut off at
+large text."""
 
 import re
 
