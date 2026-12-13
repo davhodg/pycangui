@@ -13,6 +13,7 @@ where one is wanted is said under the fields, and the dialog stays open.
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QFontMetrics
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
@@ -290,8 +291,14 @@ class AttributeTable(QTableWidget):
         # Wide enough for an attribute's name, a choice and its default side by
         # side: a long name elided, or a choice cut to its first letter, says nothing.
         self.resizeColumnsToContents()
-        wanted = sum(self.columnWidth(c) for c in range(3)) + 120
-        self.setMinimumWidth(min(wanted, 640))
+        boxes = [self.cellWidget(r, 1) for r in range(self.rowCount())]
+        choice = max((box.sizeHint().width() for box in boxes if box is not None), default=0)
+        beside = self.columnWidth(0) + self.columnWidth(2)
+        edges = 2 * self.frameWidth() + self.verticalScrollBar().sizeHint().width()
+        wanted = beside + max(self.columnWidth(1), choice) + edges
+        # One long text does not set the width of the dialog, but a choice is shown whole.
+        most = max(QFontMetrics(self.font()).averageCharWidth() * 100, beside + choice + edges)
+        self.setMinimumWidth(min(wanted, most))
 
     def _add(self, row: AttributeRow) -> None:
         r = self.rowCount()

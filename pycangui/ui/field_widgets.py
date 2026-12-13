@@ -28,7 +28,6 @@ from typing import Any
 
 import pyqtgraph as pg
 from PySide6.QtCore import QEvent, Qt, Signal
-from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -55,11 +54,7 @@ from pycangui.canopen.display import (
 )
 from pycangui.canopen.display import text as value_text
 from pycangui.custom_panes.model import Field, display_for, key_text
-from pycangui.ui import edited_look, icons, plot_colours
-
-#: A value that was refused, and one that has not been read yet.
-REFUSED = QColor(200, 40, 40)
-UNREAD = QColor(140, 140, 140)
+from pycangui.ui import edited_look, icons, plot_colours, text_colours
 
 KEYS_HINT = "Enter writes what is typed; Esc puts back the value last read."
 STAGED_HINT = "A change is held, in bold italics, until Write all sends it or Read all discards it."
@@ -265,7 +260,7 @@ class ValueWidget(FieldWidget):
 
     def _show(self, raw: Any, error: Any) -> None:
         self.value.setText(str(error) if error else value_text(self.display, raw))
-        self.value.setStyleSheet(f"color: {REFUSED.name()}" if error else "")
+        text_colours.write(self.value, text_colours.ERROR if error else "")
         self.value.setToolTip(self._tooltip())
 
 

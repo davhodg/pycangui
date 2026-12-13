@@ -34,7 +34,7 @@ from pycangui.canopen import PdoConfig, PdoEntry, pdo_file
 from pycangui.canopen.manager import CanopenManager, mappable, mapped_bits, od_entries
 from pycangui.core.classify import predefined_meaning
 from pycangui.core.context import Context
-from pycangui.ui import edited_look, fonts, icons, messages, pre_operational
+from pycangui.ui import edited_look, fonts, icons, messages, pre_operational, text_colours
 from pycangui.ui.column_widths import ColumnWidths
 from pycangui.ui.dialog import Dialog
 from pycangui.ui.edit_columns import EditColumns
@@ -88,8 +88,6 @@ HEADERS = (
     "Event ms",
     "Bits",
 )
-#: A mapped size that is not the size of the object's type: amber, as a warning is.
-MISMATCH_COLOUR = QColor(200, 120, 0)
 ROLE_CONFIG = Qt.UserRole  # PdoConfig on top-level rows
 ROLE_ENTRY = Qt.UserRole + 1  # PdoEntry on child rows
 
@@ -180,6 +178,7 @@ class PdoConfigView(QWidget):
         self._edited: dict[int, dict[str, PdoConfig]] = {}
 
         self.tree = QTreeWidget()
+        text_colours.follow(self.tree)
         self.tree.setAccessibleName("PDO configuration")
         self.tree.setHeaderLabels(HEADERS)
         self.tree.setFont(fonts.mono())
@@ -411,7 +410,7 @@ class PdoConfigView(QWidget):
             child.setData(0, ROLE_ENTRY, entry)
             if entry.missing:
                 child.setText(0, child.text(0) + NOT_IN_DICTIONARY)
-                child.setForeground(0, MISMATCH_COLOUR)
+                child.setForeground(0, self._amber())
                 child.setToolTip(
                     0,
                     "Mapped here, and not in the object dictionary. Not decoded, but its\n"
@@ -422,7 +421,7 @@ class PdoConfigView(QWidget):
                 # Mapped at a size the object's type in the EDS does not have:
                 # one of the two is wrong about it, or part of it is mapped.
                 child.setText(COL_BITS, f"{entry.bits} (type {type_bits})")
-                child.setForeground(COL_BITS, MISMATCH_COLOUR)
+                child.setForeground(COL_BITS, self._amber())
                 child.setToolTip(
                     COL_BITS,
                     f"Mapped as {entry.bits} bits, and the EDS types this object as "
@@ -434,6 +433,10 @@ class PdoConfigView(QWidget):
             self._look_edited(item)
         item.setExpanded(True)
         return item
+
+    def _amber(self) -> QColor:
+        """For a mapped object the dictionary does not have, or has at another size."""
+        return text_colours.colour(text_colours.WARNING, self.tree.palette())
 
     def _type_bits(self, entry: PdoEntry) -> int | None:
         """The size the EDS's data type gives a mapped object, or None if unknown."""

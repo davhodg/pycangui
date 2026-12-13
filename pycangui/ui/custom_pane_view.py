@@ -55,7 +55,7 @@ from pycangui.custom_panes.polling import DEFAULT_HZ, MAX_HZ, MIN_HZ, Poller, ra
 from pycangui.custom_panes.source import FileSource, Key, NodeSource, Source
 from pycangui.custom_panes.uds_source import UdsSource
 from pycangui.custom_panes.xcp_source import XcpSource
-from pycangui.ui import field_widgets, folders, fonts, icons, messages
+from pycangui.ui import field_widgets, folders, fonts, icons, messages, text_colours
 from pycangui.ui.dialog import Dialog
 from pycangui.ui.persist import remember
 
@@ -228,7 +228,7 @@ class CustomPaneView(QWidget):
         self.save_as_button.setToolTip(SAVE_AS_TIP)
         self.save_as_button.clicked.connect(self.save_as)
         self.unsaved_note = QLabel(UNSAVED)
-        self.unsaved_note.setStyleSheet("color: #c07000; font-style: italic")
+        text_colours.write(self.unsaved_note, text_colours.WARNING, italic=True)
         self.file_bar = QWidget()
         file_row = QHBoxLayout(self.file_bar)
         file_row.setContentsMargins(0, 0, 0, 0)
@@ -269,7 +269,7 @@ class CustomPaneView(QWidget):
         problems = model.problems(self.pane)
         self.note.setText("\n".join([self.pane.description, *problems]).strip())
         self.note.setVisible(bool(self.note.text()))
-        self.note.setStyleSheet("color: #c02020" if problems else "")
+        text_colours.write(self.note, text_colours.ERROR if problems else "")
 
         while self.form.count():
             item = self.form.takeAt(0)

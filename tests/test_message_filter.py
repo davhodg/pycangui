@@ -26,7 +26,7 @@ from pycangui.core.filters import (
     from_saved,
     to_saved,
 )
-from pycangui.ui import message_filter
+from pycangui.ui import message_filter, text_colours
 from pycangui.ui.bus_status import FILTERED_COLOUR, BusStatus
 from pycangui.ui.main_window import MainWindow
 from pycangui.ui.message_filter import MessageFilterDialog, parse_try
@@ -465,10 +465,11 @@ def test_both_bars_blink_on_the_same_clock(app, tmp_path, monkeypatch):
 
     window.bus_status._flip()
     assert window.bus_status.blink_on is True
-    assert FILTERED_COLOUR in window.connect_bar.filter_button.styleSheet()
+    purple = text_colours.colour(text_colours.FILTERED, window.connect_bar.palette()).name()
+    assert purple in window.connect_bar.filter_button.styleSheet()
 
     window.bus_status._flip()
     assert window.bus_status.blink_on is False
-    assert FILTERED_COLOUR not in window.connect_bar.filter_button.styleSheet()
+    assert purple not in window.connect_bar.filter_button.styleSheet()
     assert "bold" in window.connect_bar.filter_button.styleSheet(), "stopped saying it entirely"
     window.close()

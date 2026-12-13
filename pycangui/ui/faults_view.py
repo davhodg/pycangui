@@ -32,7 +32,7 @@ from PySide6.QtWidgets import (
 from pycangui.canopen import faults
 from pycangui.canopen.manager import CanopenManager
 from pycangui.core.context import Context
-from pycangui.ui import fonts, icons
+from pycangui.ui import fonts, icons, text_colours
 from pycangui.ui.column_widths import ColumnWidths
 
 NOTHING_READ = "Nothing read yet -- press Read."
@@ -69,8 +69,6 @@ STORED_TIP = (
     "0x1003: the emergency codes the node kept, newest first. The high word\n"
     "of each entry is manufacturer-specific and often a sub-code."
 )
-#: Loud, and only for the line that says a node is in error now.
-FAULT_STYLE = "color: #b3261e; font-weight: bold;"
 
 #: Roughly six rows and a header, in lines of text, a row being taller than
 #: its line. A device with more active faults than that has something to say
@@ -172,7 +170,7 @@ class FaultsView(QWidget):
 
     def _blank(self) -> None:
         self.state.setText(NO_NODE if self._node is None else NOTHING_READ)
-        self.state.setStyleSheet("")
+        text_colours.write(self.state)
         self.status.setText("")
         self.active.clear()
         self._show_active(None)
@@ -214,13 +212,14 @@ class FaultsView(QWidget):
     def show_state(self, state: faults.FaultState) -> None:
         if not state.says(faults.ERROR_REGISTER):
             self.state.setText(faults.missing_text(faults.ERROR_REGISTER).capitalize())
-            self.state.setStyleSheet("")
+            text_colours.write(self.state)
         elif state.faulted:
             self.state.setText(FAULTED.format(text=state.register_text))
-            self.state.setStyleSheet(FAULT_STYLE)
+            # Loud, and only for the line that says a node is in error now.
+            text_colours.write(self.state, text_colours.ERROR, bold=True)
         else:
             self.state.setText(NO_FAULT)
-            self.state.setStyleSheet("")
+            text_colours.write(self.state)
 
         if not state.says(faults.MANUFACTURER_STATUS):
             self.status.setText(faults.missing_text(faults.MANUFACTURER_STATUS).capitalize())

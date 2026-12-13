@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QAbstractSpinBox,
     QComboBox,
     QDialog,
+    QDialogButtonBox,
     QLineEdit,
     QPlainTextEdit,
     QTextEdit,
@@ -32,7 +33,7 @@ import pycangui.ui
 from pycangui import resources
 from pycangui.canopen.display import Display
 from pycangui.core.bus import Frame
-from pycangui.core.dbc_edit import DatabaseEdit
+from pycangui.core.dbc_edit import AttributeRow, DatabaseEdit
 from pycangui.core.filters import Rule
 from pycangui.custom_panes.model import CustomPane, Field
 from pycangui.custom_panes.source import FileSource
@@ -61,7 +62,7 @@ from pycangui.ui import (
     xcp_table,
 )
 from pycangui.ui.console_view import ConsoleView
-from pycangui.ui.dialog import Dialog
+from pycangui.ui.dialog import Contents, Dialog
 from pycangui.ui.latest_model import CHECK_COLUMN as LATEST_CHECK
 from pycangui.ui.latest_model import LatestModel
 from pycangui.ui.trace_model import CHECK_COLUMN, WRONG, TraceModel
@@ -459,3 +460,29 @@ def test_data_that_changed_is_bold_as_well_as_coloured(app):
     assert model.data(cell, Qt.FontRole) is None
     model.append([_frame(b"\x02")])
     assert model.data(cell, Qt.FontRole).bold()
+
+
+# --- a dialog taller than the screen ------------------------------------------------------------
+def test_a_dialog_taller_than_the_screen_scrolls_and_keeps_its_buttons(app, window, monkeypatch):
+    monkeypatch.setattr(Dialog, "_screen", lambda _self: QRect(0, 0, 1000, 400))
+    dialog = DIALOGS[tx_fields_dialog.TxFieldsDialog](window)
+    dialog.resize(dialog.width(), 100)
+    shown(app, dialog)
+    assert dialog.height() <= 400
+    assert not cut_off(dialog)
+    buttons = dialog.findChild(QDialogButtonBox)
+    assert dialog.rect().contains(buttons.geometry())
+    contents = dialog.findChild(Contents)
+    assert contents.verticalScrollBar().maximum() > 0
+    assert contents.horizontalScrollBar().maximum() == 0
+    dialog.close()
+
+
+def test_a_choice_in_the_attributes_is_shown_whole_however_long(app):
+    rows = [AttributeRow("Send", "ENUM", ("w" * 120,), None, None, "a", None)]
+    table = shown(app, database_edit.AttributeTable(rows))
+    table.resize(table.minimumSizeHint().expandedTo(table.minimumSize()))
+    app.processEvents()
+    box = table.cellWidget(0, 1)
+    assert box.width() >= box.minimumSizeHint().width()
+    table.close()

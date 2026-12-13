@@ -31,6 +31,8 @@ since the last version, and comes out in the next one.
 - Tab leaves a table and the Console, where the keyboard could not get out before; the arrow keys move between a table's cells.
 - Dialogs open tall enough for their contents, with the keyboard on the first thing in them, and Tab takes the buttons in the order shown.
 - Custom panes: the tick in a changed tick box can be seen.
+- Red, amber, green, grey and purple text has a shade for the light theme and one for the dark, so it can be read on both.
+- The *Counter and checksum* dialog scrolls when it is taller than the screen, with its buttons in sight.
 
 ## [0.8.0] - 2026-12-07
 

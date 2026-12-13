@@ -31,11 +31,10 @@ from pycangui.core.detect import (
 )
 from pycangui.core.filters import describe
 from pycangui.core.worker import Worker
-from pycangui.ui import fonts, icons, message_filter
+from pycangui.ui import fonts, icons, message_filter, text_colours
 from pycangui.ui.message_filter import (
     FILTER_LABEL,
     FILTER_TIP,
-    FILTERED_COLOUR,
     FILTERED_LABEL,
 )
 
@@ -252,7 +251,8 @@ class ConnectBar(QToolBar):
             self.filter_button.setToolTip(FILTER_TIP)
             return
         self.filter_button.setText(FILTERED_LABEL)
-        colour = FILTERED_COLOUR if blink_on else "palette(button-text)"
+        purple = text_colours.colour(text_colours.FILTERED, self.palette()).name()
+        colour = purple if blink_on else "palette(button-text)"
         self.filter_button.setStyleSheet(f"color: {colour}; font-weight: bold;")
         self.filter_button.setToolTip(
             f"Message filter on {self.selector.currentText()}: {describe(filters)}.\n"

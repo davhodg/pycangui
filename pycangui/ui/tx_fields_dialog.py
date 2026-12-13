@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
 
 from pycangui.core import tx_fields as tx
 from pycangui.ui import fonts, icons, messages
-from pycangui.ui.dialog import Dialog
+from pycangui.ui.dialog import Contents, Dialog
 
 TITLE = "Counter and checksum"
 
@@ -225,8 +225,7 @@ class TxFieldsDialog(Dialog):
         self.preview.setFont(fonts.mono())
         self.preview.setFixedHeight(fonts.text_height() * 6)
         preview_box = QGroupBox(RECEIVING_PREVIEW if receiving else "The next few frames")
-        inside = QVBoxLayout(preview_box)
-        inside.addWidget(self.preview)
+        QVBoxLayout(preview_box).addWidget(self.preview)
 
         timing = QLabel(TIMING_NOTE)
         timing.setWordWrap(True)
@@ -236,7 +235,9 @@ class TxFieldsDialog(Dialog):
         buttons.accepted.connect(self._ok)
         buttons.rejected.connect(self.reject)
 
-        layout = QVBoxLayout(self)
+        inside = QWidget()
+        layout = QVBoxLayout(inside)
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(why)
         layout.addWidget(self.use_counter)
         layout.addWidget(self.counter_box)
@@ -245,7 +246,9 @@ class TxFieldsDialog(Dialog):
         layout.addWidget(hook_note)
         layout.addWidget(preview_box)
         layout.addWidget(timing)
-        layout.addWidget(buttons)
+        outside = QVBoxLayout(self)
+        outside.addWidget(Contents(inside), 1)
+        outside.addWidget(buttons)
 
         for widget in (self.use_counter, self.use_checksum, self.whole):
             widget.toggled.connect(self._refresh)

@@ -32,9 +32,10 @@ from collections import deque
 from dataclasses import dataclass, field
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt
-from PySide6.QtGui import QColor, QFont
+from PySide6.QtGui import QFont
 
 from pycangui.core.bus import Frame
+from pycangui.ui import text_colours
 from pycangui.ui.trace_model import RIGHT, WRONG, check_colour
 
 #: The last five are the timing statistics, hidden until somebody asks for
@@ -110,8 +111,7 @@ TIPS = {
 ROLE_GROUP = Qt.UserRole + 1
 ROLE_CHANNEL = Qt.UserRole + 2
 ROLE_SEARCH = Qt.UserRole + 3
-#: Data that is not what the frame before had: orange, and bold with it.
-CHANGED_COLOUR = QColor(220, 120, 0)
+#: Data that is not what the frame before had: amber, and bold with it.
 CHANGED_FONT = QFont()
 CHANGED_FONT.setBold(True)
 
@@ -270,7 +270,7 @@ class LatestModel(QAbstractTableModel):
         elif role == Qt.ToolTipRole and col == CHECK_COLUMN and f.checked:
             return f.fault or RIGHT
         elif role == Qt.ForegroundRole and col == 5 and row.prev_data != f.data and row.count > 1:
-            return CHANGED_COLOUR
+            return text_colours.colour(text_colours.WARNING)
         elif role == Qt.FontRole and col == 5 and row.prev_data != f.data and row.count > 1:
             return CHANGED_FONT
         elif role == ROLE_GROUP:

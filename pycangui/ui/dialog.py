@@ -14,8 +14,33 @@ from __future__ import annotations
 
 import itertools
 
-from PySide6.QtCore import QRect, Qt
-from PySide6.QtWidgets import QDialog, QDialogButtonBox, QWidget
+from PySide6.QtCore import QRect, QSize, Qt
+from PySide6.QtWidgets import QDialog, QDialogButtonBox, QFrame, QScrollArea, QWidget
+
+
+class Contents(QScrollArea):
+    """What is in a dialog that can be taller than the screen: it scrolls then, and
+    the dialog's own buttons, outside it, stay in sight."""
+
+    def __init__(self, inside: QWidget) -> None:
+        super().__init__()
+        self.setWidgetResizable(True)
+        self.setFrameShape(QFrame.NoFrame)
+        self.setFocusPolicy(Qt.NoFocus)  # Tab goes to what is in it, and scrolls to that
+        self.setWidget(inside)
+
+    def minimumSizeHint(self) -> QSize:
+        """Never narrower than what is in it, so that it only ever scrolls up and down."""
+        least = super().minimumSizeHint()
+        bar = self.verticalScrollBar().sizeHint().width()
+        return QSize(self.widget().minimumSizeHint().width() + bar, least.height())
+
+    def short_of(self) -> int:
+        """How much taller it would have to be to show everything."""
+        inside, shown = self.widget().layout(), self.viewport()
+        if inside.hasHeightForWidth():
+            return inside.totalHeightForWidth(shown.width()) - shown.height()
+        return inside.totalSizeHint().height() - shown.height()
 
 
 class Dialog(QDialog):
@@ -47,6 +72,12 @@ class Dialog(QDialog):
         if wanted != (self.width(), self.height()):
             self.resize(*wanted)
             layout.activate()  # placed now, as the buttons' order is read from where they are
+
+        # What scrolls asks for little, so it is given what it is short of.
+        for contents in self.findChildren(Contents):
+            if (short := contents.short_of()) > 0:
+                self.resize(self.width(), min(self.height() + short, room.height()))
+                layout.activate()
 
     def _screen(self) -> QRect:
         return self.screen().availableGeometry()

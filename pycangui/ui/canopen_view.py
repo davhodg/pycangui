@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer, Signal, Slot
-from PySide6.QtGui import QAction, QBrush, QColor
+from PySide6.QtGui import QAction, QBrush
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
@@ -87,6 +87,7 @@ from pycangui.ui import (
     keep_file,
     messages,
     pre_operational,
+    text_colours,
 )
 from pycangui.ui.canopen_firmware import FirmwareTab
 from pycangui.ui.canopen_log_view import CanopenLogView
@@ -161,10 +162,7 @@ COL_EMCY_STATE = 3
 #: Arrivals kept across every node. Old enough to have scrolled past a
 #: hundred times, and a tree of thousands is a tree nobody reads.
 MOST_EMERGENCIES = 500
-ERROR_COLOUR = QColor(200, 40, 40)
-LOST_COLOUR = QColor(150, 150, 150)
 ALIVE_BRUSH = QBrush()  # an empty brush restores the theme's normal colour
-RESET_COLOUR = QColor(40, 140, 40)
 NMT_TARGET_TIP = (
     "Send the NMT command to the selected node, or to every node (id 0)\n"
     "when none is selected. Click an empty part of the node list, or press\n"
@@ -406,6 +404,7 @@ class CanopenView(QWidget):
 
         # --- nodes ---------------------------------------------------------
         self.nodes = _NodeList()
+        text_colours.follow(self.nodes)
         self.nodes.setAccessibleName("Nodes")
         self.nodes.setHeaderLabels(["Node", "Name", "State", "EDS", "Access", "Error"])
         self.nodes.setRootIsDecorated(False)
@@ -782,6 +781,7 @@ class CanopenView(QWidget):
         bottom.addTab(self.pdo_config, "PDO configuration")
 
         self.emcy = QTreeWidget()
+        text_colours.follow(self.emcy)
         self.emcy.setAccessibleName("Emergencies")
         self.emcy.setHeaderLabels(
             ["Time / node", "Code", "Description", "State", "Register", "Data", "Manufacturer"]
@@ -1342,7 +1342,8 @@ class CanopenView(QWidget):
         if item is None:
             return
         item.setText(COL_ERROR, state.active_text)
-        item.setForeground(COL_ERROR, ERROR_COLOUR if state.faulted else ALIVE_BRUSH)
+        red = text_colours.colour(text_colours.ERROR, self.nodes.palette())
+        item.setForeground(COL_ERROR, red if state.faulted else ALIVE_BRUSH)
 
     def _open_settings(self) -> None:
         before = canopen_settings.load(self.ctx)
@@ -1431,8 +1432,9 @@ class CanopenView(QWidget):
         item = self._node_item(node_id)
         if item is not None:
             item.setText(2, f"lost ({item.text(2)})")
+            grey = text_colours.colour(text_colours.FAINT, self.nodes.palette())
             for column in range(item.columnCount()):
-                item.setForeground(column, LOST_COLOUR)
+                item.setForeground(column, grey)
 
     @Slot(int)
     def on_node_back(self, node_id: int) -> None:
@@ -1907,7 +1909,8 @@ class CanopenView(QWidget):
         children = [parent.child(i) for i in range(parent.childCount())]
         active = sum(1 for child in children if child.text(COL_EMCY_STATE) == emcy_mod.ACTIVE)
         parent.setText(COL_EMCY_DESCRIPTION, f"{active} active" if active else "all clear")
-        parent.setForeground(COL_EMCY_DESCRIPTION, ERROR_COLOUR if active else RESET_COLOUR)
+        kind = text_colours.ERROR if active else text_colours.GOOD
+        parent.setForeground(COL_EMCY_DESCRIPTION, text_colours.colour(kind, self.emcy.palette()))
 
     @Slot(object)
     def on_emcy(self, emergency) -> None:
@@ -1931,15 +1934,17 @@ class CanopenView(QWidget):
                 emergency.manufacturer_text,
             ]
         )
-        item.setForeground(
-            COL_EMCY_DESCRIPTION, RESET_COLOUR if emergency.is_reset else ERROR_COLOUR
-        )
+        kind = text_colours.GOOD if emergency.is_reset else text_colours.ERROR
+        item.setForeground(COL_EMCY_DESCRIPTION, text_colours.colour(kind, self.emcy.palette()))
         if emergency.is_reset:
             for position in range(parent.childCount()):
                 child = parent.child(position)
                 if child.text(COL_EMCY_STATE) == emcy_mod.ACTIVE:
                     child.setText(COL_EMCY_STATE, emcy_mod.CLEARED)
-                    child.setForeground(COL_EMCY_DESCRIPTION, LOST_COLOUR)
+                    child.setForeground(
+                        COL_EMCY_DESCRIPTION,
+                        text_colours.colour(text_colours.FAINT, self.emcy.palette()),
+                    )
         parent.addChild(item)
         self._emcy_rows.append(item)
         self._say_how_many(emergency.node_id)

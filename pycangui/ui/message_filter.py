@@ -31,7 +31,7 @@ from PySide6.QtWidgets import (
 from pycangui.core.channels import Channels
 from pycangui.core.context import Context
 from pycangui.core.filters import Rule, accepts, from_saved, full_mask, to_saved
-from pycangui.ui import icons
+from pycangui.ui import icons, text_colours
 from pycangui.ui.dialog import Dialog
 from pycangui.ui.tick_cells import TickCells
 
@@ -46,7 +46,7 @@ FILTERED_LABEL = "FILTERED"
 #: The colour of a filtered channel, alternated with whatever it would
 #: otherwise be so it blinks. Not one of the health colours: a filter is not
 #: a fault, it is something the user did and may have forgotten doing.
-FILTERED_COLOUR = "#7b1fa2"
+FILTERED_COLOUR = text_colours.LIGHT[text_colours.FILTERED]
 
 #: Twice a second. Fast enough to catch the eye across a room, slow enough
 #: not to be a strobe on a bar somebody is reading all day. One clock drives
@@ -151,7 +151,7 @@ class MessageFilterDialog(Dialog):
 
         warning = QLabel(WARNING)
         warning.setWordWrap(True)
-        warning.setStyleSheet("color: #a05000; font-weight: bold;")
+        text_colours.write(warning, text_colours.WARNING, bold=True)
 
         self.table = QTableWidget(0, len(COLUMNS))
         self.table.setTabKeyNavigation(False)  # Tab leaves it; the arrows move in it
@@ -297,7 +297,7 @@ class MessageFilterDialog(Dialog):
         can_id, extended = asked
         through = accepts(rules, can_id, extended)
         self.verdict.setText((GETS_THROUGH if through else BLOCKED).format(id=can_id))
-        self.verdict.setStyleSheet("color: #1b6b2f;" if through else "color: #b3261e;")
+        text_colours.write(self.verdict, text_colours.GOOD if through else text_colours.ERROR)
 
 
 def ask(channel: str, rules: list[Rule], parent: QWidget | None = None) -> list[Rule] | None:
