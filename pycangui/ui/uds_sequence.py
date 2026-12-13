@@ -12,7 +12,6 @@ from __future__ import annotations
 
 from PySide6.QtWidgets import (
     QComboBox,
-    QDialog,
     QDialogButtonBox,
     QDoubleSpinBox,
     QFormLayout,
@@ -26,6 +25,7 @@ from pycangui.uds.manager import COMM_CONTROLS, COMM_MESSAGES, LINK_BITRATES, RE
 from pycangui.uds.sequence import Values
 from pycangui.uds.standard import MAX_SECURITY_LEVEL
 from pycangui.ui import fonts, icons
+from pycangui.ui.dialog import Dialog
 
 STEPS_KEY = "uds.sequence.steps"
 VALUES_KEY = "uds.sequence.values"
@@ -87,7 +87,7 @@ def _choice(entries: dict, value) -> QComboBox:
     return box
 
 
-class ValuesDialog(QDialog):
+class ValuesDialog(Dialog):
     """Asks for the sequence's values. ``values()`` is what was chosen."""
 
     def __init__(self, parent: QWidget | None, values: Values) -> None:

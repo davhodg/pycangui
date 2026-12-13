@@ -41,7 +41,6 @@ from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
-    QDialog,
     QGridLayout,
     QHBoxLayout,
     QHeaderView,
@@ -57,6 +56,7 @@ from PySide6.QtWidgets import (
 
 from pycangui.canopen import compare as comparison
 from pycangui.ui import folders, fonts, icons, messages
+from pycangui.ui.dialog import Dialog
 
 #: What a side can be. Kept as text because it is what the combo box holds
 #: and what gets written into the settings.
@@ -117,6 +117,11 @@ class Side(QWidget):
 
         self.node = QComboBox()
         self.node.setToolTip("A node on the bus. It is read when you press Compare.")
+
+        self.kind.setAccessibleName(f"{label}: file or node")
+        self.path.setAccessibleName(f"{label}: file")
+        self.browse.setAccessibleName(f"{label}: browse")
+        self.node.setAccessibleName(f"{label}: node")
 
         row = QHBoxLayout(self)
         row.setContentsMargins(0, 0, 0, 0)
@@ -195,7 +200,7 @@ def not_compared(parent: QWidget, ctx, why: str) -> None:
     messages.warning(parent, "Not compared", why)
 
 
-class CompareWindow(QDialog):
+class CompareWindow(Dialog):
     """The compare view in a window of the CANopen pane's.
 
     Not modal: a comparison against a node reads the node while it is up,
@@ -247,6 +252,7 @@ class CompareView(QWidget):
         for label, writable_only in ((ALL_ACCESS, False), (WRITABLE_ONLY, True)):
             self.access.addItem(label, writable_only)
         self.access.setToolTip(ACCESS_TIP)
+        self.access.setAccessibleName("Objects to show")
         self.access.currentIndexChanged.connect(lambda _i: self._show_rows())
         copy = icons.beside(QPushButton("Copy"), icons.COPY)
         copy.setToolTip("The comparison as text, for a note or a build record.")
@@ -269,6 +275,7 @@ class CompareView(QWidget):
         self.progress.setVisible(False)
 
         self.table = QTreeWidget()
+        self.table.setAccessibleName("Objects compared")
         self.table.setColumnCount(len(HEADINGS))
         self.table.setHeaderLabels(list(HEADINGS))
         self.table.setRootIsDecorated(False)

@@ -16,7 +16,6 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
-    QDialog,
     QDialogButtonBox,
     QFormLayout,
     QGroupBox,
@@ -30,6 +29,7 @@ from PySide6.QtWidgets import (
 
 from pycangui.core import tx_fields as tx
 from pycangui.ui import fonts, icons, messages
+from pycangui.ui.dialog import Dialog
 
 TITLE = "Counter and checksum"
 
@@ -60,7 +60,7 @@ PREVIEW_FRAMES = 4
 class PlacementBox(QWidget):
     """Which byte, and which part of it."""
 
-    def __init__(self, parent: QWidget, allow_two: bool, changed) -> None:
+    def __init__(self, parent: QWidget, what: str, allow_two: bool, changed) -> None:
         super().__init__(parent)
         self.byte = QSpinBox()
         self.byte.setRange(0, 63)
@@ -73,6 +73,9 @@ class PlacementBox(QWidget):
         self.endian.addItem("little endian", tx.LITTLE)
         self.endian.setVisible(allow_two)
         self._allow_two = allow_two
+        self.byte.setAccessibleName(f"{what}: byte")
+        self.part.setAccessibleName(f"{what}: part of the byte")
+        self.endian.setAccessibleName(f"{what}: byte order")
 
         row = QHBoxLayout(self)
         row.setContentsMargins(0, 0, 0, 0)
@@ -107,7 +110,7 @@ class PlacementBox(QWidget):
         self.endian.setCurrentIndex(0 if at.endian == tx.BIG else 1)
 
 
-class TxFieldsDialog(QDialog):
+class TxFieldsDialog(Dialog):
     def __init__(
         self,
         parent: QWidget,
@@ -144,7 +147,7 @@ class TxFieldsDialog(QDialog):
 
         # --- the counter ---
         self.use_counter = QCheckBox("Add a counter")
-        self.counter_at = PlacementBox(self, allow_two=False, changed=self._refresh)
+        self.counter_at = PlacementBox(self, "Counter", allow_two=False, changed=self._refresh)
         self.start = QSpinBox()
         self.start.setRange(0, 65535)
         self.step = QSpinBox()
@@ -174,7 +177,7 @@ class TxFieldsDialog(QDialog):
         self.algorithm = QComboBox()
         for key, name in tx.ALGORITHM_NAMES.items():
             self.algorithm.addItem(name, key)
-        self.checksum_at = PlacementBox(self, allow_two=True, changed=self._refresh)
+        self.checksum_at = PlacementBox(self, "Checksum", allow_two=True, changed=self._refresh)
         self.whole = QCheckBox("Over the whole message except the checksum itself")
         self.whole.setChecked(True)
         self.whole.setToolTip(
@@ -187,6 +190,8 @@ class TxFieldsDialog(QDialog):
         self.last = QSpinBox()
         self.last.setRange(0, 63)
         self.last.setValue(6)
+        self.first.setAccessibleName("Computed over: first byte")
+        self.last.setAccessibleName("Computed over: last byte")
         over = QHBoxLayout()
         over.addWidget(QLabel("bytes"))
         over.addWidget(self.first)
@@ -216,6 +221,7 @@ class TxFieldsDialog(QDialog):
         # --- what it will send ---
         self.preview = QPlainTextEdit()
         self.preview.setReadOnly(True)
+        self.preview.setAccessibleName("Preview of the next few frames")
         self.preview.setFont(fonts.mono())
         self.preview.setFixedHeight(fonts.text_height() * 6)
         preview_box = QGroupBox(RECEIVING_PREVIEW if receiving else "The next few frames")

@@ -26,10 +26,12 @@ MAX_ROWS = 500_000
 CHECK_COLUMN = 7
 #: Behind what a checked frame was checked for: green when its counter and
 #: checksum were right, red when not. Translucent, so they read on a light
-#: background and a dark one alike. What was wrong is in the tooltip, and the
-#: filter box finds it.
+#: background and a dark one alike. What was wrong is in the cell too, since
+#: the two colours are the hardest pair there is to tell apart.
 GOOD_COLOUR = QColor(60, 180, 90, 90)
 FAULT_COLOUR = QColor(220, 50, 50, 90)
+#: In front of what is wrong with a frame, in the cell.
+WRONG = "wrong"
 RIGHT = "Counter and checksum as expected"
 
 
@@ -101,7 +103,7 @@ class TraceModel(QAbstractTableModel):
             case 6:
                 return f.data.hex(" ").upper()
             case 7:
-                return f.checked
+                return f"{WRONG}: {f.fault}" if f.fault else f.checked
         return None
 
     # --- mutation ---------------------------------------------------------------

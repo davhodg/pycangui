@@ -48,7 +48,7 @@ from pycangui.core.dbc_edit import (
     RemoveSignal,
 )
 from pycangui.core.named_values import shown
-from pycangui.ui import folders, fonts, icons, messages
+from pycangui.ui import edited_look, folders, fonts, icons, messages
 from pycangui.ui.column_widths import ColumnWidths
 from pycangui.ui.database_edit import (
     AttributesDialog,
@@ -139,6 +139,10 @@ ONE_AT_A_TIME = (
     "{name} has changes that are not saved. Save them as a new file, or discard\n"
     "them, before changing another database."
 )
+#: After a message's name, what its look means.
+CHANGED = "  (changed)"
+SHADOWED = "  (not in use)"
+ABSENT = "  (not in this frame)"
 CHANGED_TIP = "Changed, and not saved yet."
 NOTHING_LOADED = "No database is loaded. Load... to choose one."
 NOTHING_CHOSEN = "Choose a message on the left."
@@ -677,14 +681,12 @@ class DatabaseView(QWidget):
                 if other := shadowed.get(id(msg)):
                     for column in range(self.messages.columnCount()):
                         item.setForeground(column, self.palette().brush(QPalette.PlaceholderText))
+                    item.setText(NAME, item.text(NAME) + SHADOWED)
                     item.setToolTip(NAME, SHADOWED_TIP.format(other=Path(other).name))
                 if self._is_edited(path) and msg.name in touched:
-                    # Said in words as well as by the look: the tooltip, and
-                    # the count in the bar above.
-                    font = item.font(NAME)
-                    font.setItalic(True)
-                    for column in range(self.messages.columnCount()):
-                        item.setFont(column, font)
+                    # Said in words as well as by the look.
+                    item.setText(NAME, item.text(NAME) + CHANGED)
+                    edited_look.mark_row(item, range(self.messages.columnCount()), True)
                     item.setToolTip(NAME, CHANGED_TIP)
                 for signal in msg.signals:
                     child = QTreeWidgetItem(["", signal.name, "", ""])
@@ -1195,6 +1197,7 @@ class DatabaseView(QWidget):
         for row in range(self.signals.topLevelItemCount()):
             item = self.signals.topLevelItem(row)
             absent = there is not None and item.data(0, ROLE_SIGNAL) not in there
+            item.setText(SIGNAL, item.data(0, ROLE_SIGNAL) + (ABSENT if absent else ""))
             for column in range(self.signals.columnCount()):
                 item.setForeground(column, faint if absent else normal)
 

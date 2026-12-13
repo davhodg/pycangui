@@ -35,6 +35,7 @@ from PySide6.QtWidgets import (
 from pycangui.core import seedkey
 from pycangui.core.context import Context
 from pycangui.ui import icons
+from pycangui.ui.dialog import Dialog
 
 TITLE = "Seed and key DLL"
 
@@ -78,7 +79,7 @@ NOT_ONE = (
 PROTOCOLS = ((seedkey.UDS, "UDS"), (seedkey.XCP, "XCP"), (seedkey.CCP, "CCP"))
 
 
-class SeedKeyDialog(QDialog):
+class SeedKeyDialog(Dialog):
     """Where the DLL is, and whether it can be used from here."""
 
     def __init__(self, ctx: Context, parent: QWidget | None = None) -> None:
@@ -93,11 +94,14 @@ class SeedKeyDialog(QDialog):
         self.dll = QLineEdit(str(ctx.settings.get(seedkey.DLL_KEY, "") or ""))
         self.dll.setPlaceholderText("none: the hooks decide on their own")
         self.dll.setToolTip(DLL_TIP)
+        self.dll.setAccessibleName("DLL")
         self.dll.textChanged.connect(lambda _t: self._look())
         browse = icons.beside(QPushButton("Browse..."), icons.BROWSE)
         browse.clicked.connect(self._browse)
+        browse.setAccessibleName("Browse for the DLL")
         clear = icons.beside(QPushButton("Clear"), icons.CLEAR)
         clear.clicked.connect(self.dll.clear)
+        clear.setAccessibleName("Clear the DLL")
         dll_row = QHBoxLayout()
         dll_row.addWidget(self.dll, 1)
         dll_row.addWidget(browse)
@@ -106,9 +110,11 @@ class SeedKeyDialog(QDialog):
         self.python = QLineEdit(str(ctx.settings.get(seedkey.PYTHON_KEY, "") or ""))
         self.python.setPlaceholderText("found automatically")
         self.python.setToolTip(PYTHON_TIP)
+        self.python.setAccessibleName("Run it with")
         self.python.textChanged.connect(lambda _t: self._look())
         find = icons.beside(QPushButton("Browse..."), icons.BROWSE)
         find.clicked.connect(self._browse_python)
+        find.setAccessibleName("Browse for Python")
         python_row = QHBoxLayout()
         python_row.addWidget(self.python, 1)
         python_row.addWidget(find)

@@ -32,6 +32,7 @@ from pycangui.core.channels import Channels
 from pycangui.core.context import Context
 from pycangui.core.filters import Rule, accepts, from_saved, full_mask, to_saved
 from pycangui.ui import icons
+from pycangui.ui.dialog import Dialog
 from pycangui.ui.tick_cells import TickCells
 
 COLUMNS = ("ID", "Mask", "29-bit")
@@ -140,7 +141,7 @@ def parse_try(text: str) -> tuple[int, bool] | None:
     return can_id, extended
 
 
-class MessageFilterDialog(QDialog):
+class MessageFilterDialog(Dialog):
     """The acceptance rules for one channel."""
 
     def __init__(self, channel: str, rules: list[Rule], parent: QWidget | None = None) -> None:
@@ -153,6 +154,8 @@ class MessageFilterDialog(QDialog):
         warning.setStyleSheet("color: #a05000; font-weight: bold;")
 
         self.table = QTableWidget(0, len(COLUMNS))
+        self.table.setTabKeyNavigation(False)  # Tab leaves it; the arrows move in it
+        self.table.setAccessibleName("Identifiers let through")
         self.table.setItemDelegate(TickCells(self.table))
         self.table.setHorizontalHeaderLabels(list(COLUMNS))
         self.table.verticalHeader().setVisible(False)
@@ -180,6 +183,7 @@ class MessageFilterDialog(QDialog):
         buttons.addWidget(clear)
 
         self.trial = QLineEdit()
+        self.trial.setAccessibleName("Identifier to try")
         self.trial.setPlaceholderText("would this get through? e.g. 581, or 18FF50E5 x")
         self.trial.setToolTip(TRY_TIP)
         self.trial.textChanged.connect(self._on_trial_changed)

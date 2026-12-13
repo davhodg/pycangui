@@ -19,7 +19,6 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox,
-    QDialog,
     QDialogButtonBox,
     QLabel,
     QVBoxLayout,
@@ -28,6 +27,7 @@ from PySide6.QtWidgets import (
 
 from pycangui.core.supplied import Supplied
 from pycangui.ui import icons
+from pycangui.ui.dialog import Dialog
 
 EXPLANATION = (
     "Replace files in your workspace with the ones this pycangui ships.\n\n"
@@ -47,7 +47,7 @@ EDITED = {
 TITLES = {"hooks": "Hooks", "nodes": "Simulated nodes"}
 
 
-class RestoreSupplied(QDialog):
+class RestoreSupplied(Dialog):
     """Which supplied files to put back. Nothing is ticked to start with."""
 
     def __init__(self, parent: QWidget | None, groups: dict[str, Supplied]) -> None:

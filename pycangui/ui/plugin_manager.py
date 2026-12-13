@@ -28,7 +28,6 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QSettings, Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
-    QDialog,
     QDialogButtonBox,
     QHBoxLayout,
     QInputDialog,
@@ -47,6 +46,7 @@ from pycangui.core.plugin_index import Offer
 from pycangui.core.plugins import API_VERSION, ENTRY, NO_VERSION, Plugins, describe
 from pycangui.core.worker import Worker
 from pycangui.ui import folders, icons, messages, pip_install
+from pycangui.ui.dialog import Dialog
 
 #: Said before every install, and not remembered. Each one is a different
 #: file from a different person, so "you agreed last time" is not an answer.
@@ -588,7 +588,7 @@ def _parts(version: str) -> tuple[int, ...]:
     return tuple(int(part) for part in version.split("."))
 
 
-class ManagePlugins(QDialog):
+class ManagePlugins(Dialog):
     """What is installed, what could be, and the buttons for both."""
 
     def __init__(self, parent: QWidget, actions: PluginActions) -> None:
@@ -599,6 +599,7 @@ class ManagePlugins(QDialog):
         self._filling = False
 
         self.installed = QListWidget()
+        self.installed.setAccessibleName("Installed in this workspace")
         self.installed.setSelectionMode(QAbstractItemView.SingleSelection)
         self.installed.setToolTip(INACTIVE_TIP)
         self.installed.itemChanged.connect(self._toggled)
@@ -629,6 +630,7 @@ class ManagePlugins(QDialog):
         mine.addWidget(self.remove_button)
 
         self.offered = QListWidget()
+        self.offered.setAccessibleName("Available from the plugin lists")
         self.offered.setSelectionMode(QAbstractItemView.SingleSelection)
         self.offered.currentItemChanged.connect(lambda *_a: self._enable_buttons())
         self.offered.itemDoubleClicked.connect(lambda _i: self._install_offered())

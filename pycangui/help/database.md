@@ -21,8 +21,8 @@ signals underneath when it is opened.
 - **File** shows the messages of one database only.
 
 With two databases loaded, a message of the same name or on the same identifier
-in both is decoded with the one loaded first. The other is listed in grey, and
-its tooltip says which file is used in its place.
+in both is decoded with the one loaded first. The other is listed in grey as
+*(not in use)*, and its tooltip says which file is used in its place.
 
 ## The chosen message
 
@@ -46,7 +46,7 @@ what it is; click one to choose its signal.
 chosen by the value of one of them -- is drawn for one value of its multiplexer
 at a time, chosen in the box beside *Multiplexer* at the top of the frame. The
 signals that come with that value are drawn, with those that are always there,
-and the others are greyed in the list. Choosing a greyed one draws a value it
+and the others are greyed in the list, as *(not in this frame)*. Choosing a greyed one draws a value it
 comes with. A multiplexer under the top one is drawn with all of its signals.
 
 **Signals** lists them:

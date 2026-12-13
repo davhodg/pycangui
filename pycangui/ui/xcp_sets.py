@@ -15,7 +15,6 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, Qt, Slot
 from PySide6.QtWidgets import (
-    QDialog,
     QDialogButtonBox,
     QHeaderView,
     QLabel,
@@ -29,6 +28,7 @@ from PySide6.QtWidgets import (
 )
 
 from pycangui.ui import folders, icons, messages
+from pycangui.ui.dialog import Dialog
 from pycangui.xcp.manager import XcpManager
 
 FILTER = "DCM calibration set (*.dcm);;All files (*)"
@@ -148,7 +148,7 @@ class SetActions(QObject):
         self.compare_window.raise_()
 
 
-class CompareWindow(QDialog):
+class CompareWindow(Dialog):
     """What differs between the ECU and a set: a row for each characteristic."""
 
     def __init__(self, parent: QWidget) -> None:
@@ -157,7 +157,9 @@ class CompareWindow(QDialog):
         self.resize(720, 400)
         self.summary = QLabel()
         self.table = QTableWidget(0, len(COLUMNS))
+        self.table.setTabKeyNavigation(False)  # Tab leaves it; the arrows move in it
         self.table.setHorizontalHeaderLabels(COLUMNS)
+        self.table.setAccessibleName("Differences")
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.table.verticalHeader().hide()
         header = self.table.horizontalHeader()

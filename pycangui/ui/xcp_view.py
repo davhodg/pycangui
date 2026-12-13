@@ -1030,6 +1030,10 @@ class XcpView(QWidget):
                 else:
                     # Listed, so the file is seen whole; grey, and nothing to
                     # tick, because there is nothing here that reads it.
+                    # Why is in the cell, not only in a tooltip.
+                    item.setText(
+                        3, f"not read: {param.unreadable}" if param.unreadable else "not read"
+                    )
                     for column in range(self.tree.columnCount()):
                         item.setForeground(column, grey)
                         item.setToolTip(column, _about(param))

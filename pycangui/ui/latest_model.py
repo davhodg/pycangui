@@ -32,10 +32,10 @@ from collections import deque
 from dataclasses import dataclass, field
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QFont
 
 from pycangui.core.bus import Frame
-from pycangui.ui.trace_model import RIGHT, check_colour
+from pycangui.ui.trace_model import RIGHT, WRONG, check_colour
 
 #: The last five are the timing statistics, hidden until somebody asks for
 #: them: they answer a different question from Rate and Period (see TIPS),
@@ -110,7 +110,10 @@ TIPS = {
 ROLE_GROUP = Qt.UserRole + 1
 ROLE_CHANNEL = Qt.UserRole + 2
 ROLE_SEARCH = Qt.UserRole + 3
+#: Data that is not what the frame before had: orange, and bold with it.
 CHANGED_COLOUR = QColor(220, 120, 0)
+CHANGED_FONT = QFont()
+CHANGED_FONT.setBold(True)
 
 #: Arrivals kept per id. Thirty-two of them span a third of a second of a
 #: 100 Hz message and three seconds of a 10 Hz one: enough gaps to average
@@ -268,6 +271,8 @@ class LatestModel(QAbstractTableModel):
             return f.fault or RIGHT
         elif role == Qt.ForegroundRole and col == 5 and row.prev_data != f.data and row.count > 1:
             return CHANGED_COLOUR
+        elif role == Qt.FontRole and col == 5 and row.prev_data != f.data and row.count > 1:
+            return CHANGED_FONT
         elif role == ROLE_GROUP:
             return f.group
         elif role == ROLE_CHANNEL:
@@ -392,12 +397,13 @@ def _measure(row: _Row, now: float) -> None:
 
 
 def _checked_text(row: _Row) -> str:
-    """How many of the message's frames failed, and what it is checked for:
-    the number first, where a narrow column does not cut it off."""
+    """Whether the newest frame failed, how many have, and what it is checked
+    for: in that order, so that a narrow column cuts off what matters least."""
     said = row.frame.checked
     if not said or not row.faults:
         return said
-    return f"{row.faults} failed: {said}"
+    now = f"{WRONG}, " if row.frame.fault else ""
+    return f"{now}{row.faults} failed: {said}"
 
 
 def _rate_text(hz: float) -> str:

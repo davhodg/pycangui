@@ -18,7 +18,6 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
-    QDialog,
     QDialogButtonBox,
     QDoubleSpinBox,
     QGroupBox,
@@ -34,6 +33,7 @@ from PySide6.QtWidgets import (
 
 from pycangui.core.simnodes import NodeError, SimulatedNodes
 from pycangui.ui import icons, messages
+from pycangui.ui.dialog import Dialog
 
 TITLE = "Simulated nodes"
 
@@ -51,7 +51,7 @@ SUGGESTED_CHANNEL = "Simulation"
 NONE_YET = "No node files in this workspace. Open the folder to write one."
 
 
-class SimulatedNodeDialog(QDialog):
+class SimulatedNodeDialog(Dialog):
     """Which nodes there are, which are running, and the way between."""
 
     def __init__(self, parent: QWidget, nodes: SimulatedNodes, channels=None) -> None:

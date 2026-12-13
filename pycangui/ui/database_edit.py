@@ -66,6 +66,7 @@ from pycangui.core.dbc_edit import (
     values_text,
 )
 from pycangui.ui import fonts, icons
+from pycangui.ui.dialog import Dialog
 
 INTEL, MOTOROLA = "little_endian", "big_endian"
 BYTE_ORDERS = (("Intel (little-endian)", INTEL), ("Motorola (big-endian)", MOTOROLA))
@@ -146,6 +147,7 @@ def framed(name: str) -> tuple[QGroupBox, QVBoxLayout, QHBoxLayout]:
 
 def _values_table() -> QTableWidget:
     table = QTableWidget(0, 2)
+    table.setTabKeyNavigation(False)  # Tab leaves it; the arrows move in it
     table.setHorizontalHeaderLabels(["Value", "Name"])
     table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
     table.verticalHeader().hide()
@@ -270,6 +272,7 @@ class AttributeTable(QTableWidget):
 
     def __init__(self, rows: list[AttributeRow], parent: QWidget | None = None) -> None:
         super().__init__(0, 3, parent)
+        self.setTabKeyNavigation(False)  # Tab leaves it; the arrows move in it
         self.setHorizontalHeaderLabels(["Attribute", "Value", "Default"])
         header = self.horizontalHeader()
         header.setSectionResizeMode(0, QHeaderView.ResizeToContents)
@@ -281,6 +284,7 @@ class AttributeTable(QTableWidget):
         self.rows = list(rows)
         for row in self.rows:
             self._add(row)
+        self.resizeRowsToContents()  # a choice is taller than a line of text
         line = self.verticalHeader().defaultSectionSize()
         self.setMaximumHeight(line * (ATTRIBUTE_ROWS + 1) + 8)
         # Wide enough for an attribute's name, a choice and its default side by
@@ -409,7 +413,7 @@ def _comment_box(text: str) -> QPlainTextEdit:
     return box
 
 
-class _EditDialog(QDialog):
+class _EditDialog(Dialog):
     """What both have: a form, a line for what is wrong with it, OK and Cancel."""
 
     def __init__(self, parent: QWidget | None, title: str) -> None:
@@ -1119,11 +1123,13 @@ class DefinitionsDialog(_EditDialog):
         super().__init__(parent, "Attribute definitions")
         self._had = {spec.name: spec for spec in specs}
         self.table = QTableWidget(0, 7)
+        self.table.setTabKeyNavigation(False)  # Tab leaves it; the arrows move in it
         self.table.setHorizontalHeaderLabels(
             ["Name", "Of", "Type", "Minimum", "Maximum", "Choices", "Default"]
         )
         self.table.horizontalHeader().setSectionResizeMode(D_CHOICES, QHeaderView.Stretch)
-        self.table.horizontalHeader().setSectionResizeMode(D_NAME, QHeaderView.ResizeToContents)
+        for column in (D_NAME, D_KIND, D_TYPE):
+            self.table.horizontalHeader().setSectionResizeMode(column, QHeaderView.ResizeToContents)
         self.table.verticalHeader().hide()
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setAccessibleName("Attribute definitions")
@@ -1166,6 +1172,7 @@ class DefinitionsDialog(_EditDialog):
             (D_DEFAULT, _number_text(spec.default)),
         ):
             self.table.setItem(r, column, QTableWidgetItem(text))
+        self.table.resizeRowToContents(r)
         return r
 
     def _fresh(self) -> str:

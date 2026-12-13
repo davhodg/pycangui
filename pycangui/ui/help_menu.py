@@ -19,7 +19,6 @@ from typing import NamedTuple
 from PySide6.QtCore import QObject, Qt, QUrl
 from PySide6.QtGui import QDesktopServices, QGuiApplication, QImage, QTextDocument
 from PySide6.QtWidgets import (
-    QDialog,
     QDialogButtonBox,
     QHeaderView,
     QLabel,
@@ -53,6 +52,7 @@ from pycangui.help import manual_text
 from pycangui.ui import diagnostics as diagnostics_report
 from pycangui.ui import fonts, icons, messages, theme
 from pycangui.ui.diagnostics import DiagnosticsDialog
+from pycangui.ui.dialog import Dialog
 
 
 class LicenceFile(NamedTuple):
@@ -180,7 +180,7 @@ class _ManualView(QTextBrowser):
         return super().loadResource(kind, url)
 
 
-class ManualDialog(QDialog):
+class ManualDialog(Dialog):
     """The shipped manual, rendered, a page at a time.
 
     Qt reads Markdown itself, so these are the same files the repository serves
@@ -216,6 +216,7 @@ class ManualDialog(QDialog):
         self._page = page
 
         self.view = _ManualView(self)
+        self.view.setAccessibleName("Help page")
         self.view.setOpenLinks(False)  # every link is ours to resolve first
         self.view.anchorClicked.connect(self._follow)
 
@@ -275,7 +276,7 @@ class ManualDialog(QDialog):
             QDesktopServices.openUrl(url)
 
 
-class LicenceDialog(QDialog):
+class LicenceDialog(Dialog):
     def __init__(self, parent: QMainWindow) -> None:
         super().__init__(parent)
         self.setWindowTitle(f"{APP_NAME} licences")
@@ -284,6 +285,7 @@ class LicenceDialog(QDialog):
         for entry in LICENCE_FILES:
             view = QPlainTextEdit(licence_text(entry))
             view.setReadOnly(True)
+            view.setAccessibleName(entry.title)
             view.setFont(fonts.mono())
             view.setLineWrapMode(QPlainTextEdit.NoWrap)
             tabs.addTab(view, entry.title)
@@ -295,7 +297,7 @@ class LicenceDialog(QDialog):
         layout.addWidget(buttons)
 
 
-class KnownIdsDialog(QDialog):
+class KnownIdsDialog(Dialog):
     """What pycangui will put a name to, and who says so.
 
     The trace names nothing from an identifier alone, which leaves the
@@ -319,6 +321,8 @@ class KnownIdsDialog(QDialog):
         )
         heading.setWordWrap(True)
         self.table = QTableWidget(len(entries), len(self.COLUMNS))
+        self.table.setTabKeyNavigation(False)  # Tab leaves it; the arrows move in it
+        self.table.setAccessibleName("Known CAN ids")
         self.table.setHorizontalHeaderLabels(self.COLUMNS)
         self.table.verticalHeader().setVisible(False)
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
@@ -359,7 +363,7 @@ class KnownIdsDialog(QDialog):
         QGuiApplication.clipboard().setText(self.as_text())
 
 
-class AboutDialog(QDialog):
+class AboutDialog(Dialog):
     """Version and environment, selectable so it can be pasted into a report."""
 
     def __init__(self, parent: QMainWindow) -> None:
@@ -369,6 +373,7 @@ class AboutDialog(QDialog):
         heading.setTextFormat(Qt.RichText)
         details = QPlainTextEdit(environment_report())
         details.setReadOnly(True)
+        details.setAccessibleName("Version and environment")
         details.setFont(fonts.mono())
         # One report line to one line on screen: wrapped, a path ran on under
         # the column of names and the table stopped reading as one. Wide
@@ -384,13 +389,14 @@ class AboutDialog(QDialog):
         wanted = max(metrics.horizontalAdvance(line) for line in text) + frame + 16
         screen = (parent.screen() if parent is not None else None) or self.screen()
         widest = int(screen.availableGeometry().width() * 0.8)
+        tallest = int(screen.availableGeometry().height() * 0.6)
         details.setMinimumWidth(min(max(wanted, metrics.horizontalAdvance("M" * 60)), widest))
-        # Tall enough for the whole report, so nothing has to be scrolled to,
+        # Tall enough for the whole report where the screen is, so nothing has to be scrolled to,
         # and for the scroll bar under it when the width ran out.
         height = metrics.lineSpacing() * len(text) + frame + 8
         if wanted > widest:
             height += details.horizontalScrollBar().sizeHint().height()
-        details.setMinimumHeight(height)
+        details.setMinimumHeight(min(height, tallest))
         link = QLabel(
             f'<p>Apache License 2.0 &middot; <a href="{PROJECT_PAGE}">{PROJECT_PAGE}</a></p>'
         )

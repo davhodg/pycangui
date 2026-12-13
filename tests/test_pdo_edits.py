@@ -17,7 +17,8 @@ from pycangui.canopen.manager import ADDED_BY_HAND, CanopenManager
 from pycangui.core.bus import BusManager
 from pycangui.core.context import Context
 from pycangui.ui import pdo_view, pre_operational
-from pycangui.ui.pdo_view import COL_NAME, COL_TIMER, COL_TRANS, EDITED_COLOUR, PdoConfigView
+from pycangui.ui.edited_look import EDITED_COLOUR
+from pycangui.ui.pdo_view import COL_NAME, COL_TIMER, COL_TRANS, EDITED, PdoConfigView
 
 
 class _Manager(QObject):
@@ -104,13 +105,13 @@ def row(tab, name):
     return next(
         tab.tree.topLevelItem(i)
         for i in range(tab.tree.topLevelItemCount())
-        if tab.tree.topLevelItem(i).text(COL_NAME) == name
+        if tab.tree.topLevelItem(i).text(COL_NAME).removesuffix(EDITED) == name
     )
 
 
 def marked(tab) -> set[str]:
     return {
-        tab.tree.topLevelItem(i).text(COL_NAME)
+        tab.tree.topLevelItem(i).text(COL_NAME).removesuffix(EDITED)
         for i in range(tab.tree.topLevelItemCount())
         if tab.tree.topLevelItem(i).background(COL_NAME).color() == EDITED_COLOUR
     }

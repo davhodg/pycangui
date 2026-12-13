@@ -71,10 +71,9 @@ from pycangui.uds.manager import (
     parse_bytes,
 )
 from pycangui.uds.standard import MAX_SECURITY_LEVEL, security_pair, seed_subfunction
-from pycangui.ui import folders, fonts, icons, seedkey_view, uds_sequence
+from pycangui.ui import edited_look, folders, fonts, icons, seedkey_view, uds_sequence
 from pycangui.ui.buttons import SplitButton
 from pycangui.ui.confirm import Confirmations
-from pycangui.ui.field_widgets import PENDING
 from pycangui.ui.persist import remember
 
 #: Operations that change what is on the ECU, and so are worth a question
@@ -219,6 +218,10 @@ SEED_KEY_TIP = (
 def _id_text(value: int) -> str:
     """An address as it is typed, and empty for one that is not set."""
     return "" if value == NO_ID else f"{value:X}"
+
+
+#: Said of an address typed and not yet in use.
+NOT_APPLIED = "changed, not in use yet"
 
 
 def _hex_edit(text: str, digits: int = 8) -> QLineEdit:
@@ -1263,8 +1266,8 @@ class UdsView(QWidget):
     def _addresses_changed(self) -> None:
         """Open is offered once there is an ECU to open a session with.
 
-        A box holding something not yet applied is tinted, the same amber a
-        typed value wears in the CANopen and custom panes: it says "this is
+        A box holding something not yet applied has the look a
+        typed value has in the CANopen and custom panes: it says "this is
         not what is in use yet" without a message, and Enter or leaving the
         box settles it.
         """
@@ -1273,7 +1276,7 @@ class UdsView(QWidget):
         self.open_btn.setToolTip(OPEN_TIP if ready else NO_ADDRESS_TIP)
         for box, field in self._address_boxes():
             waiting = self._int(box) != getattr(self.manager.config, field)
-            box.setStyleSheet(PENDING if waiting else "")
+            edited_look.mark_box(box, waiting, NOT_APPLIED)
 
     def _show_worked_out(self) -> None:
         """Request / response / functional, as the three boxes hold them."""

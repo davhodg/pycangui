@@ -125,7 +125,8 @@ ID that is not in the frame, so it is not either of the entries above: it is
 a hook's job.
 
 **The bytes are tinted on the message itself.** In the list, the hex digits a
-counter will overwrite have a blue background and a checksum's a green one --
+counter will overwrite have a blue background and one line under them, and a
+checksum's a green one and two lines --
 a single digit where the field is a nibble -- so it shows on the row which
 bytes are not there to be set.
 

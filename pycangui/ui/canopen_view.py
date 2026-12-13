@@ -80,6 +80,7 @@ from pycangui.ui import (
     canopen_dbc,
     canopen_login,
     canopen_settings,
+    edited_look,
     folders,
     fonts,
     icons,
@@ -110,8 +111,6 @@ ROLE_SEARCH = Qt.UserRole + 2
 ROLE_FILE = Qt.UserRole + 3
 #: The files open in the list, reopened with the workspace.
 FILES_KEY = "canopen.files"
-#: A value changed in a file and not saved yet. Translucent, as elsewhere.
-EDITED_COLOUR = QColor(230, 150, 0, 70)
 READ_EDS_TIP = (
     "Read the EDS the selected node keeps in itself (object 0x1021), save\n"
     "it in the workspace's EDS folder and use it for the node. For a node\n"
@@ -121,7 +120,7 @@ OPEN_FILE_TIP = (
     "Open a DCF or EDS as a row of the list, with no node and no bus needed:\n"
     "its object dictionary in the tree below, with the file's values -- or the\n"
     "EDS defaults where it has none -- to read and change. Changes stay in\n"
-    "memory, tinted, until Save writes a DCF through the file's own text."
+    "memory, tinted and in bold italics, until Save writes a DCF through the file's own text."
 )
 
 # --- columns of the object dictionary tree ---
@@ -1063,8 +1062,8 @@ class CanopenView(QWidget):
         display = source.display((index, sub))
         item.setText(COL_VALUE, str(error) if error else _cell_text(display, raw))
         edited = source.unsaved_at(index, sub)
-        for column in range(COL_VALUE + 1):
-            item.setBackground(column, EDITED_COLOUR if edited else QBrush())
+        edited_look.mark_row(item, range(COL_VALUE + 1), edited)
+        edited_look.spoken(item, COL_VALUE, edited, edited_look.NOT_SAVED)
         tip = self._describe(display, source.extras(index, sub), index, sub, None if error else raw)
         item.setToolTip(COL_VALUE, tip)
         item.setToolTip(COL_NAME, tip)

@@ -26,13 +26,14 @@ from pathlib import Path
 
 from PySide6.QtCore import QUrl
 from PySide6.QtGui import QDesktopServices, QGuiApplication
-from PySide6.QtWidgets import QDialog, QDialogButtonBox, QPlainTextEdit, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QDialogButtonBox, QPlainTextEdit, QVBoxLayout, QWidget
 
 from pycangui.canopen import node_ids
 from pycangui.core.filters import describe as filters_described
 from pycangui.core.pause import described
 from pycangui.core.updates import BUG_REPORT_PAGE
 from pycangui.ui import folders, fonts, icons
+from pycangui.ui.dialog import Dialog
 
 #: How far back "sent and received lately" looks in the trace.
 RECENT_S = 5.0
@@ -285,7 +286,7 @@ def sections(window) -> list[str]:
 
 
 # --- the window -----------------------------------------------------------------------------
-class DiagnosticsDialog(QDialog):
+class DiagnosticsDialog(Dialog):
     """The report, to read, refresh, copy or save. One, brought forward when asked again."""
 
     def __init__(self, parent: QWidget, make: Callable[[], str], ctx) -> None:

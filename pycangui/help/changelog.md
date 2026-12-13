@@ -26,7 +26,11 @@ since the last version, and comes out in the next one.
 - The icons on buttons, and the channels' status dots, grow with the text.
 - Signals and Plot: the bottom of the time axis's label is no longer cut off.
 - Text cut off at large sizes: the trace's filter box, the UDS padding box, active faults, and the preview of a counter or checksum.
-- Accessibility: every control in pycangui's own panes has a name a screen reader can say.
+- Accessibility: every control in pycangui's own panes and dialogs, and in custom panes, has a name a screen reader can say.
+- What a colour says is said by the text too: a changed value is in bold italics, and a failed check, an unreadable parameter and a message not in use say so in words.
+- Tab leaves a table and the Console, where the keyboard could not get out before; the arrow keys move between a table's cells.
+- Dialogs open tall enough for their contents, with the keyboard on the first thing in them, and Tab takes the buttons in the order shown.
+- Custom panes: the tick in a changed tick box can be seen.
 
 ## [0.8.0] - 2026-12-07
 

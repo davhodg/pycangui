@@ -583,8 +583,8 @@ Listed, in grey, and not read: maps of four and five dimensions
 record reached through a pointer, arrays of more than 4,096 values, a
 measurement the file gives no address, and a characteristic whose record
 layout is missing. They are listed so that
-the file is seen whole; hover over
-one for why. A characteristic marked `READ_ONLY` is read and cannot be edited.
+the file is seen whole, and the
+*Value* column says why. A characteristic marked `READ_ONLY` is read and cannot be edited.
 Hovering over any parameter gives its description, address, type and limits.
 
 Where the A2L gives the XCP on CAN identifiers, loading it says so in the pane's

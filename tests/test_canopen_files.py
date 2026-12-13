@@ -13,7 +13,8 @@ from pycangui.core.bus import BusManager
 from pycangui.core.context import Context
 from pycangui.core.hooks import Hooks
 from pycangui.ui import folders, messages, pdo_view
-from pycangui.ui.canopen_view import COL_VALUE, EDITED_COLOUR, ROLE_FILE, CanopenView
+from pycangui.ui.canopen_view import COL_VALUE, ROLE_FILE, CanopenView
+from pycangui.ui.edited_look import EDITED_COLOUR
 from pycangui.ui.pdo_view import COL_ENABLED, COL_TRANS
 
 EDS = """[FileInfo]

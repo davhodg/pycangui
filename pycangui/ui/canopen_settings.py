@@ -19,7 +19,6 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
     QComboBox,
-    QDialog,
     QDialogButtonBox,
     QDoubleSpinBox,
     QFormLayout,
@@ -49,6 +48,7 @@ from pycangui.canopen.manager import (
 )
 from pycangui.core.context import Context
 from pycangui.ui import fonts, icons, messages
+from pycangui.ui.dialog import Dialog
 
 TIMEOUT_KEY = "canopen.sdo_timeout_ms"
 RETRIES_KEY = "canopen.sdo_retries"
@@ -417,7 +417,7 @@ class _Row:
     heartbeat_ms: float | None
 
 
-class CanopenSettingsDialog(QDialog):
+class CanopenSettingsDialog(Dialog):
     """Every node's SDO timing, and what one node needs that the rest do not."""
 
     def __init__(
@@ -503,6 +503,7 @@ class CanopenSettingsDialog(QDialog):
         form.addRow("TIME as:", self.time_zone)
 
         self.table = QTableWidget(0, len(COLUMNS))
+        self.table.setTabKeyNavigation(False)  # Tab leaves it; the arrows move in it
         self.table.setHorizontalHeaderLabels(COLUMNS)
         self.table.horizontalHeaderItem(HEARTBEAT).setToolTip(HEARTBEAT_TIP)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)

@@ -28,7 +28,7 @@ from typing import Any
 
 import pyqtgraph as pg
 from PySide6.QtCore import QEvent, Qt, Signal
-from PySide6.QtGui import QBrush, QColor
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -55,20 +55,14 @@ from pycangui.canopen.display import (
 )
 from pycangui.canopen.display import text as value_text
 from pycangui.custom_panes.model import Field, display_for, key_text
-from pycangui.ui import icons, plot_colours
+from pycangui.ui import edited_look, icons, plot_colours
 
 #: A value that was refused, and one that has not been read yet.
 REFUSED = QColor(200, 40, 40)
 UNREAD = QColor(140, 140, 140)
 
-#: A value that has been changed and not written. Translucent, so it reads on
-#: a light theme and a dark one alike.
-PENDING_COLOUR = QColor(230, 150, 0, 70)
-PENDING = "QLineEdit { background-color: rgba(230, 150, 0, 70); }"
-PENDING_BOX = "QComboBox { background-color: rgba(230, 150, 0, 70); }"
-PENDING_TICK = "QCheckBox { background-color: rgba(230, 150, 0, 70); }"
 KEYS_HINT = "Enter writes what is typed; Esc puts back the value last read."
-STAGED_HINT = "A change is held, tinted, until Write all sends it or Read all discards it."
+STAGED_HINT = "A change is held, in bold italics, until Write all sends it or Read all discards it."
 STEP_HINT = "Ctrl+Up doubles it and Ctrl+Down halves it, without writing."
 
 #: An array's sub 0 is how many entries it has, which is where a map starts.
@@ -173,6 +167,7 @@ class FieldWidget(QWidget):
         until it is sent or taken back.
         """
         self._typed = edit
+        edit.setAccessibleName(self._spoken_name())
         edit.installEventFilter(self)
         edit.textEdited.connect(self._on_typed)
 
@@ -208,7 +203,7 @@ class FieldWidget(QWidget):
     def _set_pending(self, on: bool) -> None:
         was, self.pending = self.pending, on
         if self._typed is not None:
-            self._typed.setStyleSheet(PENDING if on else "")
+            edited_look.mark_box(self._typed, on)
         self._tint(on)
         if was != on:
             self.pending_changed.emit()
@@ -245,6 +240,11 @@ class FieldWidget(QWidget):
 
     def _step(self, by: float) -> None:
         """Multiply what is typed, without writing it."""
+
+    def _spoken_name(self) -> str:
+        """What a screen reader calls the field: its label, and its unit if it has one."""
+        unit = self.display.unit
+        return f"{self.label_text()}, {unit}" if unit else self.label_text()
 
     def label_text(self) -> str:
         return self.display.name or key_text(self.field.key)
@@ -285,6 +285,7 @@ class TableWidget(FieldWidget):
     def __init__(self, item: Field, display: Display) -> None:
         super().__init__(item, display)
         self.open = QPushButton("Open table...")
+        self.open.setAccessibleName(f"Open table {self.label_text()}")
         self.open.setToolTip(
             "Open it in the XCP / CCP pane's table window, read from the slave,\n"
             "where its values are typed in and written."
@@ -460,6 +461,7 @@ class EnumWidget(FieldWidget):
     def __init__(self, item: Field, display: Display) -> None:
         super().__init__(item, display)
         self.box = QComboBox()
+        self.box.setAccessibleName(self._spoken_name())
         for raw, name in sorted(self.display.choices.items()):
             self.box.addItem(f"{name} ({raw})", raw)
         self.box.activated.connect(self._on_chosen)
@@ -492,7 +494,7 @@ class EnumWidget(FieldWidget):
             self._set_pending(self._raw is None or int(data) != int(self._raw))
 
     def _tint(self, on: bool) -> None:
-        self.box.setStyleSheet(PENDING_BOX if on else "")
+        edited_look.mark_box(self.box, on)
 
     def _write_staged(self) -> None:
         if (data := self.box.currentData()) is None:
@@ -522,6 +524,7 @@ class FlagsWidget(FieldWidget):
         grid.setHorizontalSpacing(12)
         for at, (bit, name) in enumerate(sorted(item.bits.items())):
             box = QCheckBox(name)
+            box.setAccessibleName(f"{self.label_text()}: {name}")
             box.setToolTip(f"Bit {bit}")
             box.clicked.connect(lambda checked, b=bit: self._on_toggled(b, checked))
             grid.addWidget(box, at // 4, at % 4)
@@ -540,6 +543,8 @@ class FlagsWidget(FieldWidget):
             box.blockSignals(True)
             box.setChecked(bool(known and int(raw) >> bit & 1))
             box.blockSignals(False)
+        if self.pending:
+            self._tint(True)  # the word read has moved on under the ticks held
         self.setToolTip(self._tooltip())
 
     def _on_toggled(self, bit: int, checked: bool) -> None:
@@ -564,8 +569,10 @@ class FlagsWidget(FieldWidget):
         return (int(self._raw) | self._set_bits) & ~self._cleared_bits
 
     def _tint(self, on: bool) -> None:
-        for box in self.boxes.values():
-            box.setStyleSheet(PENDING_TICK if on else "")
+        # The bits changed, and not the ones beside them.
+        changed = self._word() ^ int(self._raw) if on and self._raw is not None else 0
+        for bit, box in self.boxes.items():
+            edited_look.mark_box(box, bool(changed >> bit & 1))
 
     def _write_staged(self) -> None:
         if self._raw is None:
@@ -597,6 +604,7 @@ class BitsWidget(FieldWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         if self.display.choices:
             self.box = QComboBox()
+            self.box.setAccessibleName(self._spoken_name())
             for raw, name in sorted(self.display.choices.items()):
                 self.box.addItem(f"{name} ({raw})", raw)
             self.box.activated.connect(self._on_chosen)
@@ -645,7 +653,7 @@ class BitsWidget(FieldWidget):
 
     def _tint(self, on: bool) -> None:
         if self.box is not None:
-            self.box.setStyleSheet(PENDING_BOX if on else "")
+            edited_look.mark_box(self.box, on)
 
     def _write_staged(self) -> None:
         if self.box is not None:
@@ -715,6 +723,8 @@ class MapWidget(FieldWidget):
         self._staged: dict[tuple[int, int], Any] = {}
 
         self.table = QTableWidget(0, 2)
+        self.table.setTabKeyNavigation(False)  # Tab leaves it; the arrows move in it
+        self.table.setAccessibleName(self._spoken_name())
         self.table.setHorizontalHeaderLabels(
             [item.x_label or "X", item.y_label or self.display.name or "Y"]
         )
@@ -733,6 +743,7 @@ class MapWidget(FieldWidget):
         self.repaint_colours()
 
         self.reread = icons.beside(QPushButton("Read"), icons.READ)
+        self.reread.setAccessibleName(f"Read {self.label_text()}")
         self.reread.setToolTip("Read every point of the map again.")
         self.reread.clicked.connect(self.refresh)
 
@@ -863,7 +874,7 @@ class MapWidget(FieldWidget):
         """Keep an edited point, tinted, until Write all or Read all."""
         self._staged[where] = raw
         self._updating = True
-        item.setBackground(PENDING_COLOUR)
+        edited_look.mark_cell(item, True)
         self._updating = False
         self._set_pending(True)
 
@@ -885,7 +896,7 @@ class MapWidget(FieldWidget):
         for row in range(self.table.rowCount()):
             for column in (0, 1):
                 if (cell := self.table.item(row, column)) is not None:
-                    cell.setBackground(QBrush())
+                    edited_look.mark_cell(cell, False)
         self._updating = False
 
 

@@ -34,17 +34,19 @@ from pycangui.canopen import PdoConfig, PdoEntry, pdo_file
 from pycangui.canopen.manager import CanopenManager, mappable, mapped_bits, od_entries
 from pycangui.core.classify import predefined_meaning
 from pycangui.core.context import Context
-from pycangui.ui import fonts, icons, messages, pre_operational
+from pycangui.ui import edited_look, fonts, icons, messages, pre_operational
 from pycangui.ui.column_widths import ColumnWidths
+from pycangui.ui.dialog import Dialog
 from pycangui.ui.edit_columns import EditColumns
 
 COL_NAME, COL_COBID, COL_ENABLED, COL_TRANS, COL_INHIBIT, COL_TIMER, COL_BITS = range(7)
 
 #: On the name of a PDO changed here and not yet written to the node.
 EDITED_TIP = "Edited here, not yet written to the node. Write to node writes it."
-#: The shade of an edited PDO: the object dictionary's for a value changed
-#: and not yet saved, so an edit waiting to go anywhere looks the same.
-EDITED_COLOUR = QColor(230, 150, 0, 70)
+#: And in words on the row itself, which a tint is not.
+EDITED = "  (edited)"
+#: After the name of an object mapped that the dictionary does not have.
+NOT_IN_DICTIONARY = "  (not in the object dictionary)"
 
 #: Eight bytes, which is what a classic CAN frame carries.
 PDO_BITS = 64
@@ -92,7 +94,7 @@ ROLE_CONFIG = Qt.UserRole  # PdoConfig on top-level rows
 ROLE_ENTRY = Qt.UserRole + 1  # PdoEntry on child rows
 
 
-class ObjectPicker(QDialog):
+class ObjectPicker(Dialog):
     """Pick an object from the node's dictionary to map into a PDO."""
 
     def __init__(
@@ -109,9 +111,11 @@ class ObjectPicker(QDialog):
         self.entries: list[PdoEntry] = []
         self.search = QLineEdit()
         self.search.setPlaceholderText("filter...")
+        self.search.setAccessibleName("Filter the objects")
         self.search.textChanged.connect(self._filter)
         self.list = QListWidget()
         self.list.setFont(fonts.mono())
+        self.list.setAccessibleName("Objects that can be mapped")
         self.list.itemDoubleClicked.connect(lambda _i: self.accept())
         if dictionary is None and node_id is not None:
             node = manager.node(node_id)
@@ -314,7 +318,7 @@ class PdoConfigView(QWidget):
         count = len(self._edits())
         self.write_btn.setEnabled(count > 0)
         self.hint.setText(
-            f"{count} PDO(s) edited, shaded: Write to node writes them"
+            f"{count} PDO(s) edited, in bold italics: Write to node writes them"
             if count
             else "Edit a cell, then Write to node"
         )
@@ -322,8 +326,8 @@ class PdoConfigView(QWidget):
     @staticmethod
     def _look_edited(item: QTreeWidgetItem) -> None:
         for row in (item, *(item.child(i) for i in range(item.childCount()))):
-            for column in range(row.columnCount()):
-                row.setBackground(column, EDITED_COLOUR)
+            edited_look.mark_row(row, range(row.columnCount()), True)
+        item.setText(COL_NAME, item.text(COL_NAME) + EDITED)
         item.setToolTip(COL_NAME, EDITED_TIP)
 
     def _redraw(self) -> None:
@@ -406,6 +410,7 @@ class PdoConfigView(QWidget):
             )
             child.setData(0, ROLE_ENTRY, entry)
             if entry.missing:
+                child.setText(0, child.text(0) + NOT_IN_DICTIONARY)
                 child.setForeground(0, MISMATCH_COLOUR)
                 child.setToolTip(
                     0,

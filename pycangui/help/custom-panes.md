@@ -146,7 +146,7 @@ mistakes, not to replace knowing what a value will do.
 
 A change is held on the pane until it is written, whatever sort of field it
 is in: typed into a box, chosen from a dropdown, ticked, or edited in a map.
-Held, it is tinted amber, and a value arriving from polling does not replace
+Held, it is tinted amber and in bold italics, and a value arriving from polling does not replace
 it.
 
 - **Write all** writes every change held on the pane, each checked against its

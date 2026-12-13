@@ -271,7 +271,7 @@ machine.
 
 Edit a value in the tree to change it. It is checked the way a write to a node
 is -- in the units shown, and against the limits the file declares -- and held
-in memory, tinted, until it is saved; the row says *edited* meanwhile.
+in memory, tinted and in bold italics, until it is saved; the row says *edited* meanwhile.
 Double-click an entry to show the file's value again; *Read all* is for a node,
 and is not there for a file.
 
@@ -329,7 +329,7 @@ with; edit a cell, or use **Map object...** and **Unmap object**, and
 **Write to node** writes every edited PDO's communication and mapping records
 back over SDO, each in the order CiA 301 asks. Nothing reaches the node until
 then: mapping, unmapping and editing a cell all change a working copy, and a
-PDO changed there is **shaded**, as an edited value in the object dictionary
+PDO changed there is **shaded**, in bold italics and marked *(edited)*, as an edited value in the object dictionary
 is, until it is written, with a count beside the buttons. A PDO the node
 refuses stays shaded, with a box saying why, and
 *Write to node* tries it again. The edits are kept when the configuration is

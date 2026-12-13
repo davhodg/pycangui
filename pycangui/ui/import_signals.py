@@ -22,7 +22,6 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
-    QDialog,
     QDialogButtonBox,
     QHBoxLayout,
     QLabel,
@@ -37,6 +36,7 @@ from PySide6.QtWidgets import (
 
 from pycangui.core import mdf
 from pycangui.ui import icons, messages, pip_install
+from pycangui.ui.dialog import Dialog
 
 #: Past this, reading everything at once is a wait with no warning attached.
 #: The number is not a limit -- it is when the question gets asked.
@@ -57,7 +57,7 @@ FROZEN = (
 )
 
 
-class ChannelPicker(QDialog):
+class ChannelPicker(Dialog):
     """Which of a file's channels to read, out of possibly thousands."""
 
     def __init__(self, parent: QWidget, path: Path, summary, channels) -> None:
@@ -80,6 +80,7 @@ class ChannelPicker(QDialog):
 
         self.search = QLineEdit()
         self.search.setPlaceholderText("filter by name...")
+        self.search.setAccessibleName("Filter the signals")
         self.search.textChanged.connect(self._filter)
         self.plumbing = QCheckBox("Show frame fields")
         self.plumbing.setToolTip(
@@ -93,6 +94,7 @@ class ChannelPicker(QDialog):
         find.addWidget(self.plumbing)
 
         self.tree = QTreeWidget()
+        self.tree.setAccessibleName("Signals")
         self.tree.setHeaderLabels(["Signal", "Unit", "Samples"])
         self.tree.setRootIsDecorated(False)
         self.tree.setUniformRowHeights(True)

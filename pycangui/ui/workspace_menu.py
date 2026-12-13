@@ -26,7 +26,6 @@ from pathlib import Path
 from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
-    QDialog,
     QDialogButtonBox,
     QHBoxLayout,
     QInputDialog,
@@ -45,6 +44,7 @@ from pycangui.core.context import Context
 from pycangui.core.plugin_package import PackageError
 from pycangui.core.settings import Settings
 from pycangui.ui import folders, icons, messages
+from pycangui.ui.dialog import Dialog
 
 NEW_TIP = (
     "Start a workspace with nothing in it: the panes as they first open, no\n"
@@ -383,7 +383,7 @@ class WorkspaceMenu(QObject):
         messages.warning(parent, title, why)
 
 
-class ManageWorkspaces(QDialog):
+class ManageWorkspaces(Dialog):
     """Rename, delete and export. Switching is in the menu, where it is one click."""
 
     def __init__(
@@ -399,6 +399,7 @@ class ManageWorkspaces(QDialog):
         self.resize(380, 300)
 
         self.list = QListWidget()
+        self.list.setAccessibleName("Workspaces")
         self.list.setSelectionMode(QAbstractItemView.SingleSelection)
         self.list.currentRowChanged.connect(lambda _row: self._update_buttons())
 
@@ -420,12 +421,12 @@ class ManageWorkspaces(QDialog):
         closer.rejected.connect(self.reject)
 
         layout = QVBoxLayout(self)
-        layout.addWidget(
-            QLabel(
-                "The workspace in use cannot be renamed away from under the "
-                "window or deleted; switch to another one first."
-            )
+        note = QLabel(
+            "The workspace in use cannot be renamed away from under the "
+            "window or deleted; switch to another one first."
         )
+        note.setWordWrap(True)
+        layout.addWidget(note)
         layout.addWidget(self.list)
         layout.addLayout(buttons)
         layout.addWidget(closer)

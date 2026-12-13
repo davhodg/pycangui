@@ -83,7 +83,7 @@ def answering(monkeypatch, dialog_class, *fills):
 
 def listed(view):
     return [
-        view.messages.topLevelItem(r).text(database_view.NAME)
+        view.messages.topLevelItem(r).data(0, database_view.ROLE_MESSAGE).name
         for r in range(view.messages.topLevelItemCount())
     ]
 

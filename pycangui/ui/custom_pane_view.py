@@ -56,6 +56,7 @@ from pycangui.custom_panes.source import FileSource, Key, NodeSource, Source
 from pycangui.custom_panes.uds_source import UdsSource
 from pycangui.custom_panes.xcp_source import XcpSource
 from pycangui.ui import field_widgets, folders, fonts, icons, messages
+from pycangui.ui.dialog import Dialog
 from pycangui.ui.persist import remember
 
 #: How many unanswered reads of one object to keep track of. Past this,
@@ -171,6 +172,7 @@ class CustomPaneView(QWidget):
 
         self.sources = QComboBox()
         self.sources.setToolTip(SOURCE_TIP)
+        self.sources.setAccessibleName("Values from")
         self.sources.activated.connect(self._on_source_chosen)
 
         read_all = icons.beside(QPushButton("Read all"), icons.READ)
@@ -192,6 +194,7 @@ class CustomPaneView(QWidget):
         self.poll_hz.setSingleStep(0.5)
         self.poll_hz.setSuffix(" Hz")
         self.poll_hz.setToolTip(RATE_TIP)
+        self.poll_hz.setAccessibleName("Poll rate")
         remember(self.ctx, f"pane.{self.name}.poll_hz", self.poll_hz, DEFAULT_HZ)
         self.poll_hz.valueChanged.connect(self.poller.set_rate)
         self.poller.set_rate(self.poll_hz.value())
@@ -691,7 +694,7 @@ def _no_display():
     return Display()
 
 
-class CustomPaneEditor(QDialog):
+class CustomPaneEditor(Dialog):
     """The objects on a pane, what they are called, and how each is shown.
 
     Objects are usually picked in the CANopen pane's object dictionary, which
@@ -739,8 +742,11 @@ class CustomPaneEditor(QDialog):
         details.addRow("Usual node:", self.node)
 
         self.table = QTableWidget(0, len(self.COLUMNS))
+        self.table.setTabKeyNavigation(False)  # Tab leaves it; the arrows move in it
+        self.table.setAccessibleName("Objects on the pane")
         self.table.setHorizontalHeaderLabels(self.COLUMNS)
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
+        self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeToContents)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SingleSelection)
         self.table.verticalHeader().setVisible(False)
@@ -796,6 +802,8 @@ class CustomPaneEditor(QDialog):
     def _fill(self) -> None:
         self._apply_protocol()
         self.table.setRowCount(len(self._fields))
+        last = self.table
+        last = self.table
         for row, item in enumerate(self._fields):
             where = QTableWidgetItem(key_text(item.key))
             where.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
@@ -804,7 +812,13 @@ class CustomPaneEditor(QDialog):
             kinds = QComboBox()
             kinds.addItems(model.KINDS)
             kinds.setCurrentText(item.kind)
+            kinds.setAccessibleName(f"{item.label or key_text(item.key)}: shown as")
             self.table.setCellWidget(row, 2, kinds)
+            QWidget.setTabOrder(last, kinds)
+            last = kinds
+            QWidget.setTabOrder(last, kinds)
+            last = kinds
+        self.table.resizeRowsToContents()
 
     def _add(self) -> None:
         source = self.source
@@ -869,7 +883,7 @@ class CustomPaneEditor(QDialog):
         )
 
 
-class AddObjects(QDialog):
+class AddObjects(Dialog):
     """Pick objects out of whatever the pane is bound to, or type an index.
 
     Both, rather than either. A list to search is how somebody who does not
@@ -890,10 +904,12 @@ class AddObjects(QDialog):
 
         self.search = QLineEdit()
         self.search.setPlaceholderText("filter by index or name...")
+        self.search.setAccessibleName("Filter the objects")
         self.search.setToolTip("Several words must all match, as in the object dictionary.")
         self.search.textChanged.connect(self._filter)
 
         self.list = QListWidget()
+        self.list.setAccessibleName("Objects")
         self.list.setFont(fonts.mono())
         self.list.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.list.itemDoubleClicked.connect(lambda _i: self.accept())
@@ -904,7 +920,11 @@ class AddObjects(QDialog):
         self.index = QLineEdit()
         self.index.setPlaceholderText("2001")
         self.index.setToolTip("In hex, as an index is always written. 0x2001 works too.")
+        self.index.setAccessibleName(
+            "Name" if protocol == XCP else "Data identifier" if protocol == UDS else "Index"
+        )
         self.sub = QLineEdit()
+        self.sub.setAccessibleName("Sub-index")
         self.sub.setPlaceholderText("0")
         self.sub.setToolTip("Sub-index, in hex. Blank means 0.")
         typed = QHBoxLayout()

@@ -29,6 +29,7 @@ own traceback. The box typed into takes several lines too: **Shift+Enter**
 starts another, indented as the one before and further after a colon, and
 several lines pasted at once arrive as they are. **Enter** then runs them all
 together, each value shown as the prompt shows it, and **Tab** indents.
+With nothing typed **Tab** moves on to the next control, and **Shift+Tab** always goes back.
 
 What is printed appears as it is printed, so a script stepping through twenty
 nodes says so a node at a time rather than all at the end. **Stop** stops a

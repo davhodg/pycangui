@@ -155,6 +155,7 @@ class _Header(QHeaderView):
 
 def _table(model, font: QFont, id_column: int, data_column: int, settings, key: str) -> QTableView:
     table = QTableView()
+    table.setTabKeyNavigation(False)  # Tab leaves it; the arrows move in it
     table.setFont(font)
     wide = table.fontMetrics().horizontalAdvance(EIGHT_BYTES) + 16
     table.setHorizontalHeader(_Header(table, {data_column: wide}))

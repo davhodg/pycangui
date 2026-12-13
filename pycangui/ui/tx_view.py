@@ -70,6 +70,7 @@ from pycangui.core.tx_fields import Checksum, Counter
 from pycangui.ui import fonts, icons, theme
 from pycangui.ui.column_widths import ColumnWidths
 from pycangui.ui.confirm import Confirmations, is_real
+from pycangui.ui.dialog import Dialog
 from pycangui.ui.tick_cells import TickCells
 from pycangui.ui.tx_fields_dialog import TxFieldsDialog
 
@@ -101,6 +102,8 @@ ROLE_MARKS = Qt.UserRole + 7
 #: The tint behind the hex digits a counter or a checksum will overwrite, so
 #: that it shows on the message itself which bytes are not there to be set.
 #: Translucent, to sit over a light or a dark theme and a selected row alike.
+#: Underlined as well, once for a counter and twice for a checksum: two
+#: tints are told apart by somebody who can tell blue from green.
 COUNTER_COLOUR = QColor(70, 130, 230, 90)
 CHECKSUM_COLOUR = QColor(60, 180, 90, 90)
 CHOICES_TIP = (
@@ -110,8 +113,9 @@ CHOICES_TIP = (
 )
 HEX_DIGITS = "0123456789abcdefABCDEF"
 MARKS_TIP = (
-    "Tinted digits are worked out as each frame is sent:\n"
-    "blue is the counter, green is the checksum.\n"
+    "Marked digits are worked out as each frame is sent:\n"
+    "blue, underlined once, is the counter; green, underlined\n"
+    "twice, is the checksum.\n"
     "What is typed there is replaced. See Counter / checksum..."
 )
 
@@ -299,6 +303,9 @@ class _OnlyWhatIsTheRows(TickCells):
             x = left + metrics.horizontalAdvance(view.text[:start])
             width = metrics.horizontalAdvance(view.text[start:end])
             painter.fillRect(x, text_rect.top() + 1, width, text_rect.height() - 2, colour)
+            pen = view.palette.color(QPalette.Text)
+            for line in range(2 if colour is CHECKSUM_COLOUR else 1):
+                painter.fillRect(x, text_rect.bottom() - 1 - 3 * line, width, 1, pen)
         painter.restore()
 
 
@@ -352,7 +359,7 @@ def parse_hex_bytes(text: str) -> bytes:
     return bytes.fromhex(text.replace(",", " ").replace("0x", ""))
 
 
-class MessagePicker(QDialog):
+class MessagePicker(Dialog):
     """Pick a message from the loaded databases."""
 
     def __init__(self, dbc: DbcDecoder, parent: QWidget | None = None) -> None:
@@ -361,9 +368,11 @@ class MessagePicker(QDialog):
         self.resize(420, 460)
         self.search = QLineEdit()
         self.search.setPlaceholderText("filter...")
+        self.search.setAccessibleName("Filter the messages")
         self.search.textChanged.connect(self._filter)
         self.list = QListWidget()
         self.list.setFont(fonts.mono())
+        self.list.setAccessibleName("Messages")
         self.list.itemDoubleClicked.connect(lambda _i: self.accept())
         # Which file, once there is more than one to have come from.
         several = len(dbc.databases) > 1
@@ -400,7 +409,7 @@ class MessagePicker(QDialog):
         return item.text().split(" ")[0] if item is not None else None
 
 
-class RpdoPicker(QDialog):
+class RpdoPicker(Dialog):
     """Pick an RPDO of a CANopen node whose configuration has been read."""
 
     def __init__(self, canopen: CanopenManager, parent: QWidget | None = None) -> None:
@@ -409,6 +418,7 @@ class RpdoPicker(QDialog):
         self.resize(440, 360)
         self.list = QListWidget()
         self.list.setFont(fonts.mono())
+        self.list.setAccessibleName("RPDOs")
         self.list.itemDoubleClicked.connect(lambda _i: self.accept())
         self.choices: list[tuple[int, int]] = []
         network = canopen.network
@@ -425,7 +435,9 @@ class RpdoPicker(QDialog):
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel("A node receives its RPDOs, so pycangui transmits them."))
+        note = QLabel("A node receives its RPDOs, so pycangui transmits them.")
+        note.setWordWrap(True)
+        layout.addWidget(note)
         layout.addWidget(self.list)
         layout.addWidget(buttons)
 

@@ -11,7 +11,6 @@ at one level; the password is not, and is never written anywhere.
 from __future__ import annotations
 
 from PySide6.QtWidgets import (
-    QDialog,
     QDialogButtonBox,
     QFormLayout,
     QLabel,
@@ -22,6 +21,7 @@ from PySide6.QtWidgets import (
 )
 
 from pycangui.ui import icons
+from pycangui.ui.dialog import Dialog
 
 LEVEL_KEY = "canopen.login_level"
 MAX_LEVEL = 255
@@ -44,7 +44,7 @@ def remembered_level(settings) -> int:
         return 1
 
 
-class LoginDialog(QDialog):
+class LoginDialog(Dialog):
     def __init__(self, parent: QWidget | None, node_id: int, level: int) -> None:
         super().__init__(parent)
         self.setWindowTitle(f"Log in to node {node_id}")

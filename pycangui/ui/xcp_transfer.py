@@ -179,6 +179,7 @@ class TransferTab(QWidget):
 
         # --- the areas ----------------------------------------------------------------
         self.table = QTableWidget(0, len(HEADERS))
+        self.table.setTabKeyNavigation(False)  # Tab leaves it; the arrows move in it
         self.table.setAccessibleName("Areas")
         self.table.setHorizontalHeaderLabels(HEADERS)
         self.table.setToolTip(AREAS_TIP)

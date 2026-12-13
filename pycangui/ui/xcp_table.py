@@ -24,7 +24,6 @@ import pyqtgraph as pg
 from PySide6.QtCore import Qt, QTimer, Slot
 from PySide6.QtWidgets import (
     QComboBox,
-    QDialog,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -35,6 +34,7 @@ from PySide6.QtWidgets import (
 )
 
 from pycangui.ui import fonts, icons, plot_colours
+from pycangui.ui.dialog import Dialog
 from pycangui.xcp.a2l import AXIS_PTS, CUBOID, INDEX_AXES, MAP, Axis, Parameter
 from pycangui.xcp.manager import XcpManager
 
@@ -61,7 +61,7 @@ def _axis_name(axis: Axis) -> str:
     return _with_unit(what, axis.unit)
 
 
-class TableWindow(QDialog):
+class TableWindow(Dialog):
     """One curve, map, cuboid or AXIS_PTS, in a window of its own beside the pane."""
 
     def __init__(
@@ -80,6 +80,8 @@ class TableWindow(QDialog):
         self.setAttribute(Qt.WA_DeleteOnClose)
         self.setWindowFlag(Qt.WindowContextHelpButtonHint, False)
         self.table = QTableWidget()
+        self.table.setTabKeyNavigation(False)  # Tab leaves it; the arrows move in it
+        self.table.setAccessibleName(name)
         self.table.setFont(fonts.mono())
         self.table.itemChanged.connect(self._on_changed)
         self.about = QLabel()
@@ -89,6 +91,7 @@ class TableWindow(QDialog):
         read.clicked.connect(lambda: self.manager.read(self.name))
         #: A cuboid's Z point, whose map the table shows; hidden for the rest.
         self.z_choice = QComboBox()
+        self.z_choice.setAccessibleName("Z point")
         self.z_choice.setToolTip("The Z point whose map the table and the graph show.")
         self.z_choice.currentIndexChanged.connect(self._on_z)
         self.z_choice.hide()
