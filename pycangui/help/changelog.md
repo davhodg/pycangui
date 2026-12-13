@@ -41,7 +41,7 @@ since the last version, and comes out in the next one.
 - Where the keyboard is can be seen in an empty list, the Event Log and a row of tabs, and Tab no longer stops on nothing at the edge of a pane.
 - A curve plotted after another was taken off could be in the same colour as one still there.
 - `--help` and a mistake on the command line are answered without a screen, and a `--run` quit at the notice no longer exits with 0.
-- The *Counter and checksum* dialog scrolls when it is taller than the screen, with its buttons in sight.
+- The *Counter and checksum* and *CANopen settings* dialogs scroll when taller than the screen, with their buttons in sight.
 
 ## [0.8.0] - 2026-12-07
 

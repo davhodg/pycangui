@@ -463,9 +463,14 @@ def test_data_that_changed_is_bold_as_well_as_coloured(app):
 
 
 # --- a dialog taller than the screen ------------------------------------------------------------
-def test_a_dialog_taller_than_the_screen_scrolls_and_keeps_its_buttons(app, window, monkeypatch):
-    monkeypatch.setattr(Dialog, "_screen", lambda _self: QRect(0, 0, 1000, 400))
-    dialog = DIALOGS[tx_fields_dialog.TxFieldsDialog](window)
+@pytest.mark.parametrize(
+    "kind", [tx_fields_dialog.TxFieldsDialog, canopen_settings.CanopenSettingsDialog]
+)
+def test_a_dialog_taller_than_the_screen_scrolls_and_keeps_its_buttons(
+    app, window, monkeypatch, kind
+):
+    monkeypatch.setattr(Dialog, "_screen", lambda _self: QRect(0, 0, 2000, 400))
+    dialog = DIALOGS[kind](window)
     dialog.resize(dialog.width(), 100)
     shown(app, dialog)
     assert dialog.height() <= 400

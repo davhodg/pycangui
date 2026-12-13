@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDialogButtonBox,
     QDoubleSpinBox,
-    QFormLayout,
+    QGridLayout,
     QGroupBox,
     QHBoxLayout,
     QHeaderView,
@@ -48,7 +48,7 @@ from pycangui.canopen.manager import (
 )
 from pycangui.core.context import Context
 from pycangui.ui import fonts, icons, messages
-from pycangui.ui.dialog import Dialog
+from pycangui.ui.dialog import Contents, Dialog
 
 TIMEOUT_KEY = "canopen.sdo_timeout_ms"
 RETRIES_KEY = "canopen.sdo_retries"
@@ -489,18 +489,29 @@ class CanopenSettingsDialog(Dialog):
         # stopped being a box beside the button. What each row is about is
         # said by the row.
         every = QGroupBox("Every node")
-        form = QFormLayout(every)
-        form.addRow("SDO timeout:", self.timeout)
-        form.addRow("SDO retries:", self.retries)
-        form.addRow("SYNC period:", self.sync_period)
-        form.addRow("SYNC counter:", self.sync_counter)
-        form.addRow("", self.identify)
-        form.addRow("Wait after boot-up:", self.boot_settle)
-        form.addRow("Node ids:", self.node_ids)
-        form.addRow("", self.read_pdos)
-        form.addRow("", self.read_domains)
-        form.addRow("TIME period:", self.time_period)
-        form.addRow("TIME as:", self.time_zone)
+        # Two to a line where they belong together: one to a line made the
+        # dialog taller than many screens at a large text size.
+        form = QGridLayout(every)
+        form.setColumnStretch(1, 1)
+        form.setColumnStretch(3, 1)
+        pairs = (
+            (("SDO timeout:", self.timeout), ("SDO retries:", self.retries)),
+            (("SYNC period:", self.sync_period), ("SYNC counter:", self.sync_counter)),
+            (("TIME period:", self.time_period), ("TIME as:", self.time_zone)),
+            (("Wait after boot-up:", self.boot_settle),),
+            (("Node ids:", self.node_ids),),
+        )
+        for at, pair in enumerate(pairs):
+            for side, (text, box) in enumerate(pair):
+                label = QLabel(text)
+                label.setBuddy(box)
+                form.addWidget(label, at, 2 * side)
+                across = 3 if box is self.node_ids else 1
+                form.addWidget(box, at, 2 * side + 1, 1, across)
+            if box is self.boot_settle:
+                form.addWidget(self.identify, at, 2, 1, 2)
+        form.addWidget(self.read_pdos, len(pairs), 0, 1, 4)
+        form.addWidget(self.read_domains, len(pairs) + 1, 0, 1, 4)
 
         self.table = QTableWidget(0, len(COLUMNS))
         self.table.setTabKeyNavigation(False)  # Tab leaves it; the arrows move in it
@@ -529,18 +540,22 @@ class CanopenSettingsDialog(Dialog):
         note = QLabel(PER_NODE_NOTE)
         note.setWordWrap(True)
         per_node = QGroupBox("Per node")
-        inside = QVBoxLayout(per_node)
-        inside.addWidget(note)
-        inside.addWidget(self.table)
-        inside.addLayout(row)
+        table_box = QVBoxLayout(per_node)
+        table_box.addWidget(note)
+        table_box.addWidget(self.table)
+        table_box.addLayout(row)
 
         buttons = icons.on_buttons(QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel))
         buttons.accepted.connect(self._accept)
         buttons.rejected.connect(self.reject)
 
+        inside = QWidget()
+        groups = QVBoxLayout(inside)
+        groups.setContentsMargins(0, 0, 0, 0)
+        groups.addWidget(every)
+        groups.addWidget(per_node, 1)
         layout = QVBoxLayout(self)
-        layout.addWidget(every)
-        layout.addWidget(per_node, 1)
+        layout.addWidget(Contents(inside), 1)
         layout.addWidget(buttons)
 
     # --- the table ---------------------------------------------------------------------
