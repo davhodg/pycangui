@@ -27,7 +27,7 @@ from pycangui.core.filters import (
     to_saved,
 )
 from pycangui.ui import message_filter, text_colours
-from pycangui.ui.bus_status import FILTERED_COLOUR, BusStatus
+from pycangui.ui.bus_status import COLOURS, BusStatus
 from pycangui.ui.main_window import MainWindow
 from pycangui.ui.message_filter import MessageFilterDialog, parse_try
 
@@ -231,7 +231,15 @@ def test_the_blink_alternates_the_dot(app, tmp_path, monkeypatch):
     was = status.indicators[name].blink_on
     status._blink.timeout.emit()
     assert status.indicators[name].blink_on is not was
-    assert FILTERED_COLOUR  # the blink colour is its own, not a health colour
+
+    purple = text_colours.colour(text_colours.FILTERED).name()
+    assert purple not in COLOURS.values(), "its own, not a health colour"
+    drawn = set()
+    for _ in range(2):
+        image = status.indicators[name].icon().pixmap(64, 64).toImage()
+        drawn.add(image.pixelColor(image.width() // 2, image.height() // 2).name())
+        status._blink.timeout.emit()
+    assert purple in drawn and len(drawn) == 2
 
 
 # --- kept in the workspace ---------------------------------------------------------------

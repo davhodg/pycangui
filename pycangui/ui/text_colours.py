@@ -14,15 +14,23 @@ well: see ACCESSIBILITY.md.
 from __future__ import annotations
 
 from PySide6.QtCore import QEvent, QObject, QSignalBlocker, Qt
-from PySide6.QtGui import QColor, QPalette
-from PySide6.QtWidgets import QApplication, QLabel, QTreeWidget, QTreeWidgetItemIterator
+from PySide6.QtGui import QColor, QPalette, QTextCharFormat, QTextCursor, QTextFormat
+from PySide6.QtWidgets import (
+    QApplication,
+    QLabel,
+    QPlainTextEdit,
+    QTreeWidget,
+    QTreeWidgetItemIterator,
+)
 
 from pycangui.core.events import ERROR, GOOD, WARNING
 from pycangui.ui import event_colours
 
 #: No longer there, or no longer matters.
 FAINT = "faint"
-#: A channel with a message filter on.
+#: A channel with a message filter on, alternated with whatever it would
+#: otherwise be so it blinks. Not one of the health colours: a filter is not
+#: a fault, it is something the user did and may have forgotten doing.
 FILTERED = "filtered"
 
 LIGHT = {**event_colours.LIGHT, FAINT: "#666666", FILTERED: "#7b1fa2"}
@@ -38,6 +46,7 @@ __all__ = [
     "WARNING",
     "colour",
     "follow",
+    "follow_lines",
     "write",
 ]
 
@@ -90,14 +99,18 @@ def write(label: QLabel, kind: str = "", bold: bool = False, italic: bool = Fals
         label.setFont(font)
 
 
+def _swap(palette: QPalette) -> dict[int, QColor]:
+    """The shade for this palette, by the one the other theme has."""
+    old, new = (LIGHT, DARK) if event_colours.dark_behind(palette) else (DARK, LIGHT)
+    return {QColor(old[kind]).rgb(): QColor(new[kind]) for kind in old}
+
+
 class _TreeFollower(QObject):
     """Puts a tree's coloured cells in the other shade when the theme changes."""
 
     def eventFilter(self, tree: QObject, event: QEvent) -> bool:
         if event.type() == QEvent.PaletteChange:
-            dark = event_colours.dark_behind(tree.palette())
-            old, new = (LIGHT, DARK) if dark else (DARK, LIGHT)
-            swap = {QColor(old[kind]).rgb(): QColor(new[kind]) for kind in old}
+            swap = _swap(tree.palette())
             with QSignalBlocker(tree):  # nothing in the rows has been edited
                 rows = QTreeWidgetItemIterator(tree)
                 while (item := rows.value()) is not None:
@@ -113,3 +126,33 @@ class _TreeFollower(QObject):
 def follow(tree: QTreeWidget) -> None:
     """Have the cells of a tree coloured with ``colour`` follow the theme."""
     tree.installEventFilter(_TreeFollower(tree))
+
+
+class _LinesFollower(QObject):
+    """Puts the coloured lines of a log in the other shade when the theme changes."""
+
+    def eventFilter(self, log: QObject, event: QEvent) -> bool:
+        if event.type() == QEvent.PaletteChange:
+            swap = _swap(log.palette())
+            cursor = QTextCursor(log.document())  # its own, so what is selected stays so
+            cursor.beginEditBlock()
+            block = log.document().begin()
+            while block.isValid():
+                pieces = block.begin()
+                if not pieces.atEnd():
+                    shape = pieces.fragment().charFormat()
+                    was = shape.foreground().color().rgb()
+                    if shape.hasProperty(QTextFormat.ForegroundBrush) and was in swap:
+                        cursor.setPosition(block.position())
+                        cursor.movePosition(QTextCursor.EndOfBlock, QTextCursor.KeepAnchor)
+                        only = QTextCharFormat()
+                        only.setForeground(swap[was])
+                        cursor.mergeCharFormat(only)
+                block = block.next()
+            cursor.endEditBlock()
+        return False
+
+
+def follow_lines(log: QPlainTextEdit) -> None:
+    """Have the lines of a log, each of one colour, follow the theme."""
+    log.installEventFilter(_LinesFollower(log))

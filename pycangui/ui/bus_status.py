@@ -27,11 +27,10 @@ from pycangui.core import bus_health
 from pycangui.core.channels import Channels
 from pycangui.core.context import Context
 from pycangui.core.filters import describe
-from pycangui.ui import fonts, icons, message_filter
+from pycangui.ui import fonts, icons, message_filter, text_colours
 from pycangui.ui.message_filter import (
     BLINK_MS,
     FILTER_TIP,
-    FILTERED_COLOUR,
     FILTERED_LABEL,
 )
 
@@ -86,7 +85,7 @@ class ChannelIndicator(QToolButton):
         #: Which half of the blink is showing. Only ever moves while there
         #: is a filter on, so an unfiltered channel repaints as it always did.
         self.blink_on = False
-        self._shown: tuple[str, bool] | None = None
+        self._shown = ""  #: the dot's colour
         self.setAutoRaise(True)
         self.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         self.setPopupMode(QToolButton.InstantPopup)
@@ -133,10 +132,13 @@ class ChannelIndicator(QToolButton):
         # Painted only when it would actually change. The blink costs a
         # repaint twice a second, and a channel with no filter on it should
         # not be paying that.
-        wanted = (health, bool(filters) and self.blink_on)
+        # The application's palette: this button has a style sheet, and with one
+        # its own is not told of a change of theme.
+        purple = text_colours.colour(text_colours.FILTERED).name()
+        wanted = purple if filters and self.blink_on else COLOURS[health]
         if wanted != self._shown:
             self._shown = wanted
-            self.setIcon(dot(FILTERED_COLOUR if wanted[1] else COLOURS[health]))
+            self.setIcon(dot(wanted))
 
     def open_menu(self, at) -> None:
         """Show the menu at a screen position.

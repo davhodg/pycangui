@@ -29,7 +29,7 @@ Checked means tried by the maintainer, on Windows 11. Each line says how.
 | --- | --- |
 | High contrast theme | Tried: readable, and nothing was lost. |
 | Light and dark themes | In daily use. |
-| Coloured text | Each colour has a shade for the light theme and one for the dark, with a contrast of at least 4.5 to 1, which a test checks. The shades change with the theme, except for lines already in the Event Log. |
+| Coloured text | Each colour has a shade for the light theme and one for the dark, with a contrast of at least 4.5 to 1, which a test checks. The shades change with the theme. |
 | Display scaling | In daily use at 125 %. Not tried at 200 %. |
 | Large text | Lists, entry boxes, tick boxes and title-bar buttons follow the system's text size. Every pane was measured with text at 150 % and fits a 1280 pixel wide screen, and nothing in a dialog is cut off at 200 %, which a test checks. Measured from pictures of the window, and not yet tried on a screen at that size. |
 | Colour as the only signal | Gone through in the code: what a colour says is also said in words, in bold or italics, or by a line under it. The curves of a plot are the exception, below. |

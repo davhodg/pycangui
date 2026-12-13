@@ -6,10 +6,17 @@ from __future__ import annotations
 
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QPalette
-from PySide6.QtWidgets import QLabel, QTreeWidget, QTreeWidgetItem, QWidget
+from PySide6.QtGui import QColor, QFont, QPalette, QTextCharFormat, QTextCursor, QTextFormat
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QLabel,
+    QPlainTextEdit,
+    QTreeWidget,
+    QTreeWidgetItem,
+    QWidget,
+)
 
-from pycangui.ui import text_colours
+from pycangui.ui import text_colours, theme
 from pycangui.ui.plot_colours import contrast
 
 #: What text is read against in the Windows 11 and Fusion styles: lists, every
@@ -21,12 +28,16 @@ READABLE = 4.5  #: what WCAG asks of text of an ordinary size
 
 
 @pytest.fixture
-def themes():
+def themes(app):
+    """A light palette and a dark one, with no style sheet left by another test."""
+    sheet = app.styleSheet()
+    app.setStyleSheet("")
     light, dark = QPalette(), QPalette()
     for role in (QPalette.Base, QPalette.Window):
         light.setColor(role, QColor("#ffffff"))
         dark.setColor(role, QColor("#1e1e1e"))
-    return light, dark
+    yield light, dark
+    app.setStyleSheet(sheet)
 
 
 @pytest.mark.parametrize("kind", text_colours.LIGHT)
@@ -101,3 +112,74 @@ def test_the_applications_own_change_of_theme_is_followed(app, themes):
         app.setPalette(before)
         label.close()
         tree.close()
+
+
+def test_lines_already_in_the_log_follow_the_theme(app, themes):
+    light, dark = themes
+    log = QPlainTextEdit()
+    log.setPalette(light)
+    text_colours.follow_lines(log)
+    cursor = QTextCursor(log.document())
+    for kind in ("", text_colours.ERROR, "", text_colours.GOOD):
+        shape = QTextCharFormat()
+        if kind:
+            shape.setForeground(text_colours.colour(kind, log.palette()))
+            shape.setFontWeight(QFont.Bold)
+        cursor.insertText("a line", shape)
+        cursor.insertBlock()
+
+    def line(number: int) -> QTextCharFormat:
+        block = log.document().findBlockByNumber(number)
+        return next(iter(block.begin())).fragment().charFormat()
+
+    chosen = log.textCursor()
+    chosen.setPosition(2)
+    chosen.setPosition(9, QTextCursor.KeepAnchor)
+    log.setTextCursor(chosen)
+    text = log.toPlainText()
+    log.setPalette(dark)
+    assert line(1).foreground().color().name() == text_colours.DARK[text_colours.ERROR]
+    assert line(3).foreground().color().name() == text_colours.DARK[text_colours.GOOD]
+    assert line(1).fontWeight() == QFont.Bold
+    assert not line(0).hasProperty(QTextFormat.ForegroundBrush), "a plain line stays plain"
+    assert log.toPlainText() == text
+    assert (log.textCursor().anchor(), log.textCursor().position()) == (2, 9)
+    log.setPalette(light)
+    assert line(1).foreground().color().name() == text_colours.LIGHT[text_colours.ERROR]
+
+
+def test_every_widget_follows_the_theme_under_the_applications_style_sheet(app, themes):
+    """pycangui always has one set, and a widget reached by it keeps its old colours."""
+    light, dark = themes
+    before = QPalette(app.palette())
+    pane = QWidget()
+    label, box = QLabel("x", pane), QCheckBox("y", pane)
+    tree, log = QTreeWidget(pane), QPlainTextEdit(pane)
+    text_colours.follow(tree)
+    text_colours.follow_lines(log)
+    try:
+        app.setPalette(light)
+        theme.recolour(app)
+        assert app.styleSheet()
+        pane.show()
+        row = QTreeWidgetItem(["a"])
+        tree.addTopLevelItem(row)
+        row.setForeground(0, text_colours.colour(text_colours.GOOD, tree.palette()))
+        text_colours.write(label, text_colours.ERROR)
+        for palette, shades in (
+            (dark, text_colours.DARK),
+            (light, text_colours.LIGHT),
+            (dark, text_colours.DARK),
+        ):
+            app.setPalette(palette)
+            theme.recolour(app)
+            app.processEvents()
+            base = palette.color(QPalette.Base)
+            assert {
+                w.palette().color(QPalette.Base).name() for w in (pane, label, box, tree, log)
+            } == {base.name()}
+            assert written(label) == shades[text_colours.ERROR]
+            assert row.foreground(0).color().name() == shades[text_colours.GOOD]
+    finally:
+        pane.close()
+        app.setPalette(before)

@@ -98,7 +98,7 @@ def apply(choice: str, app: QApplication | None = None) -> None:
     if id(app) not in _followed:
         # Matching the system, the scheme changes when the system's does.
         _followed.add(id(app))
-        hints.colorSchemeChanged.connect(lambda _scheme: size_to_text(app))
+        hints.colorSchemeChanged.connect(lambda _scheme: recolour(app))
         app.fontChanged.connect(lambda _font: size_to_text(app))
 
 
@@ -171,6 +171,17 @@ def icon_sheet(size: int) -> str:
     icon at its own.
     """
     return f"QPushButton, QToolButton, QToolBar {{ icon-size: {size}px; }}"
+
+
+def recolour(app: QApplication) -> None:
+    """Have every widget take the colours of a scheme just changed to.
+
+    A widget keeps the colours it had when the application's style sheet
+    reached it, so the window was left half in one scheme and half in the
+    other. Taken off and put on again, the sheet gives them the new ones.
+    """
+    app.setStyleSheet("")
+    size_to_text(app)
 
 
 def size_to_text(app: QApplication) -> None:

@@ -76,6 +76,7 @@ from pycangui.ui import (
     message_filter,
     messages,
     recording_question,
+    text_colours,
     theme,
 )
 from pycangui.ui.ascii_view import AsciiView, Stream
@@ -324,6 +325,7 @@ class MainWindow(QMainWindow):
         #: torn down on the way out is not reported as if somebody did it.
         self._closing = False
         self.log = QPlainTextEdit()
+        text_colours.follow_lines(self.log)
         self.log.setAccessibleName("Event Log")
         self.log.setReadOnly(True)
         # Everything is kept, however long the session: the line that matters

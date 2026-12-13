@@ -43,11 +43,6 @@ COLUMNS = ("ID", "Mask", "29-bit")
 FILTER_LABEL = "Filter"
 FILTERED_LABEL = "FILTERED"
 
-#: The colour of a filtered channel, alternated with whatever it would
-#: otherwise be so it blinks. Not one of the health colours: a filter is not
-#: a fault, it is something the user did and may have forgotten doing.
-FILTERED_COLOUR = text_colours.LIGHT[text_colours.FILTERED]
-
 #: Twice a second. Fast enough to catch the eye across a room, slow enough
 #: not to be a strobe on a bar somebody is reading all day. One clock drives
 #: every place that blinks, so the toolbar and the status bar agree.
