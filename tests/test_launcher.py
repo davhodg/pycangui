@@ -164,6 +164,17 @@ def test_quitting_at_the_notice_opens_no_window(app, monkeypatch):
     assert not opened
 
 
+def test_quitting_at_the_notice_fails_a_run_whose_script_then_never_ran(app, monkeypatch, tmp_path):
+    """Whatever started it reads the exit code, and 0 says the script passed."""
+    import pycangui.__main__ as entry
+
+    job = tmp_path / "job.py"
+    job.write_text("pass", encoding="utf-8")
+    monkeypatch.setattr(QMessageBox, "exec", lambda _box: QMessageBox.Cancel)
+    monkeypatch.setattr(sys, "argv", ["pycangui", "--run", str(job)])
+    assert entry.main() != 0
+
+
 LEAN_CAN = """
 import sys
 from pycangui.__main__ import import_can_without_mf4

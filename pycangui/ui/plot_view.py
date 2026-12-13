@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import math
 from bisect import bisect_left, bisect_right
+from itertools import count
 
 import pyqtgraph as pg
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal, Slot
@@ -31,7 +32,6 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDoubleSpinBox,
-    QHBoxLayout,
     QLabel,
     QMenu,
     QPushButton,
@@ -42,10 +42,11 @@ from PySide6.QtWidgets import (
 
 from pycangui.core.context import Context
 from pycangui.core.signals import SignalHub
-from pycangui.ui import fonts, icons, plot_colours
+from pycangui.ui import explain, fonts, icons, plot_colours, plot_marks
 from pycangui.ui.persist import remember
 from pycangui.ui.refresh import FAST_MS, SLOW_MS, display_choice
 from pycangui.ui.refresh import LABEL as SLOW_LABEL
+from pycangui.ui.wrap_row import WrapRow
 
 DISPLAY_TIP = (
     "Only what this plot shows. Samples go on being collected, a recording\n"
@@ -224,6 +225,11 @@ class PlotView(QWidget):
         #: The plotted signals drawn against the right hand axis. Always some
         #: of the keys of ``_curves``: a signal that is not plotted is on no axis.
         self._right: set[str] = set()
+        #: Which of the scheme's colours each curve has: kept, so a curve keeps
+        #: its place in the order when the colours change.
+        self._colour_of: dict[str, int] = {}
+        #: The shapes on the curves, while they are asked for. See plot_marks.
+        self._marks: dict[str, plot_marks.Marks] = {}
         #: What each Y axis is marked with in place of numbers: value ->
         #: name, and empty for an axis that shows numbers. See ``_show_names``.
         self._named: dict[str, dict[int, str]] = {LEFT: {}, RIGHT: {}}
@@ -248,8 +254,11 @@ class PlotView(QWidget):
         # In the text size everything else is in: pyqtgraph's own is a fixed
         # 9 points, which stayed small at 150 % and 200 % text while the rest grew.
         self.legend = self.plot.addLegend(
-            offset=(10, 10), labelTextSize=f"{max(1.0, self.font().pointSizeF()):g}pt"
+            offset=(10, 10),
+            labelTextSize=f"{max(1.0, self.font().pointSizeF()):g}pt",
+            sampleType=plot_marks.Sample,
         )
+        self.plot.getViewBox().sigXRangeChanged.connect(self._show_marks)
         # A tick underneath, never shown, and an entry in the
         # plot's own right-click menu: a choice about the axes, made about
         # once, which is what that menu holds and what the bar has no room for.
@@ -261,7 +270,7 @@ class PlotView(QWidget):
         self.names_action.toggled.connect(self.names.setChecked)
         self.names.toggled.connect(self._on_names)
         menu = self.plot.getViewBox().menu
-        menu.setToolTipsVisible(True)
+        explain.in_menu(menu)
         menu.addSeparator()
         menu.addAction(self.names_action)
         # After the tick above: the axes ask it whether to show names.
@@ -323,7 +332,7 @@ class PlotView(QWidget):
         # Choices made about once, so behind one worded button rather than
         # on the bar: the pane adds where its list goes, above the colours.
         self.view_menu = QMenu(self)
-        self.view_menu.setToolTipsVisible(True)
+        explain.in_menu(self.view_menu)
         self.view_menu.addSection("Plot colours")
         self.colour_actions = QActionGroup(self)
         for choice, text in plot_colours.CHOICES:
@@ -333,6 +342,10 @@ class PlotView(QWidget):
             action.setToolTip(plot_colours.TIP)
             self.colour_actions.addAction(action)
         self.colour_actions.triggered.connect(lambda a: plot_colours.choose(a.data()))
+        self.marks_action = self.view_menu.addAction(plot_marks.TEXT)
+        self.marks_action.setCheckable(True)
+        self.marks_action.setToolTip(plot_marks.TIP)
+        self.marks_action.triggered.connect(plot_marks.choose)
         self.view_button = QToolButton()
         self.view_button.setText(VIEW_TEXT)
         self.view_button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
@@ -349,7 +362,7 @@ class PlotView(QWidget):
         self._cursors_moved = QTimer(
             self, singleShot=True, interval=CURSOR_SETTLE_MS, timeout=self._say_cursors
         )
-        bar = QHBoxLayout()
+        bar = WrapRow()
         bar.addWidget(self.display)
         bar.addWidget(QLabel("Time:"))
         bar.addWidget(self.time)
@@ -363,7 +376,7 @@ class PlotView(QWidget):
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(2, 2, 2, 2)
-        layout.addLayout(bar)
+        layout.addWidget(bar)
         layout.addWidget(self.plot)
 
         # Before the settings are restored, not after: a saved Slow refresh
@@ -384,9 +397,6 @@ class PlotView(QWidget):
             # Whether they are on; not where, which is a bus time from one connection.
             remember(ctx, "plot.cursors", self.cursors)
         self._show_time()
-        #: Which of the scheme's colours each curve has: kept, so a curve keeps
-        #: its place in the order when the colours change.
-        self._colour_of: dict[str, int] = {}
         self._scheme = plot_colours.scheme_for(self)
         plot_colours.Follower(self, self.repaint_colours)
         self.repaint_colours()
@@ -408,11 +418,36 @@ class PlotView(QWidget):
             line.label.fill = pg.mkBrush(scheme.cursor_label_fill)
             line.label.update()
         self.set_active_cursor(self._active)
+        self._give_marks()
+
+    def _give_marks(self) -> None:
+        """A shape on every curve, or none, as chosen."""
+        wanted = plot_marks.chosen()
+        for key in [k for k in self._marks if not wanted or k not in self._curves]:
+            gone = self._marks.pop(key)
+            gone.setParentItem(None)
+            if gone.scene() is not None:
+                gone.scene().removeItem(gone)
+        if wanted:
+            for key in self._curves.keys() - self._marks.keys():
+                self._marks[key] = plot_marks.Marks(self._curves[key], self._colour_of[key])
+        self._show_marks()
+        for sample, _label in self.legend.items:
+            sample.update()
+
+    def _show_marks(self, *_range) -> None:
+        """Put the shapes on the curves as they now are, over the time now in view."""
+        if not self._marks:
+            return
+        low, high = self.plot.getViewBox().viewRange()[0]
+        for marks in self._marks.values():
+            marks.show_on(low, high, self._scheme.curve(marks.index))
 
     def _show_colour_choice(self) -> None:
         choice = plot_colours.chosen()
         for action in self.colour_actions.actions():
             action.setChecked(action.data() == choice)
+        self.marks_action.setChecked(plot_marks.chosen())
 
     # --- which stretch of time ------------------------------------------------------------
     def _on_time_chosen(self, index: int) -> None:
@@ -733,7 +768,10 @@ class PlotView(QWidget):
     def set_plotted(self, key: str, on: bool) -> None:
         if on and key not in self._curves:
             s = self.hub.get(key)
-            self._colour_of[key] = colour = len(self._curves)
+            # The first not in use, rather than how many there are: after one
+            # is taken off the plot, that is the place of a curve still on it.
+            taken = set(self._colour_of.values())
+            self._colour_of[key] = colour = next(i for i in count() if i not in taken)
             pen = pg.mkPen(self._scheme.curve(colour), width=1.5)
             label = f"{s.name} [{s.unit}]" if s and s.unit else (s.name if s else key)
             curve = pg.PlotDataItem([], [], pen=pen, name=label)
@@ -743,6 +781,7 @@ class PlotView(QWidget):
             self._detach(key, self._curves.pop(key))
             self._colour_of.pop(key, None)
             self._right.discard(key)
+        self._give_marks()
         self._show_axes()
 
     @Slot(str, bool)
@@ -858,6 +897,7 @@ class PlotView(QWidget):
                 continue
             ts, vs = s.window(t_from)
             curve.setData(ts, vs)
+        self._show_marks()
         if self._all and not following:
             self._show_all()  # All means all of it, as more arrives
         if following:

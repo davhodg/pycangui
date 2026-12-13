@@ -70,6 +70,7 @@ from pycangui.ui import (
     clear_menu,
     column_widths,
     event_colours,
+    explain,
     folders,
     icons,
     keep_file,
@@ -559,7 +560,7 @@ class MainWindow(QMainWindow):
         # files. Remove all is the last item rather than the only one, so a
         # database that has moved can be dropped without losing the others.
         self.dbc_menu = icons.beside(file_menu.addMenu("Remove DBC"), icons.REMOVE)
-        self.dbc_menu.setToolTipsVisible(True)
+        explain.in_menu(self.dbc_menu)
         self.dbc_menu.aboutToShow.connect(self._build_dbc_menu)
         file_menu.addSeparator()
         imported = icons.beside(
@@ -657,7 +658,7 @@ class MainWindow(QMainWindow):
         #: Cleared when the channel goes, because reconnecting is asking.
         self._demo_stopped_by_hand = False
         tools_menu = self.menuBar().addMenu("&Tools")
-        tools_menu.setToolTipsVisible(True)
+        explain.in_menu(tools_menu)
         # Each section is the thing itself first and its folder second, in
         # every menu, so the folder is always found in the same place.
         reload_hooks = icons.beside(
@@ -716,7 +717,7 @@ class MainWindow(QMainWindow):
         # to go looking for, and entries scattered down a menu are
         # names to remember instead of one.
         self.reset_menu = icons.beside(tools_menu.addMenu("Reset"), icons.RESET)
-        self.reset_menu.setToolTipsVisible(True)
+        explain.in_menu(self.reset_menu)
         self.reset_menu.addAction(self.reset_layout_action)
         forget = self.reset_menu.addAction("Forget remembered folders", self._forget_folders)
         forget.setToolTip(
@@ -755,7 +756,7 @@ class MainWindow(QMainWindow):
         self.settings_menu = settings_menu = icons.beside(
             QMenu("Settings", tools_menu), icons.SETTINGS
         )
-        settings_menu.setToolTipsVisible(True)
+        explain.in_menu(settings_menu)
         tools_menu.insertMenu(self.reset_menu.menuAction(), settings_menu)
         verbose = settings_menu.addAction("Verbose CAN logging")
         verbose.setCheckable(True)
@@ -833,7 +834,7 @@ class MainWindow(QMainWindow):
         #: live. It is also the answer to "what have I got installed", which
         #: is not a question Tools would ever be asked.
         self.plugins_menu = self.menuBar().addMenu("&Plugins")
-        self.plugins_menu.setToolTipsVisible(True)
+        explain.in_menu(self.plugins_menu)
 
         self.help_menu = HelpMenu(self)
         # Loaded after the menus exist, because a plugin may add entries to
@@ -1625,7 +1626,7 @@ class MainWindow(QMainWindow):
         # you made them rather than the tool shipping them. Hence "custom",
         # and no second word for a second concept that does not exist.
         custom_menu = self.view_menu.addMenu("Custom panes")
-        custom_menu.setToolTipsVisible(True)
+        explain.in_menu(custom_menu)
         for name in custom_model.names():
             action = custom_menu.addAction(name, lambda n=name: self.open_custom_pane(n))
             action.setToolTip("Open this custom pane, as a dock like any other.")
@@ -1647,7 +1648,7 @@ class MainWindow(QMainWindow):
         # "Additional CAN Trace" can only mean a second one. It also leaves
         # both submenus listing things rather than one listing commands.
         standard = self.view_menu.addMenu("Standard panes")
-        standard.setToolTipsVisible(True)
+        explain.in_menu(standard)
         # Only the ones there can be more than one of, so that the list is
         # things you can actually do. Every pane, one of a kind included, is
         # already named at the top of this menu.
@@ -1668,7 +1669,7 @@ class MainWindow(QMainWindow):
         # No icons in this menu: the panes above are ticks, and a menu with
         # both gets a column for each.
         rename = self.view_menu.addMenu("Rename pane")
-        rename.setToolTipsVisible(True)
+        explain.in_menu(rename)
         rename.setToolTip("Call a pane something that says what you are using it for.")
         for name in self.panes.names():
             action = rename.addAction(
@@ -1679,7 +1680,7 @@ class MainWindow(QMainWindow):
         extras = self.panes.extras()
         remove = self.view_menu.addMenu("Remove pane")
         remove.setEnabled(bool(extras))
-        remove.setToolTipsVisible(True)
+        explain.in_menu(remove)
         for name in extras:
             action = remove.addAction(
                 self.panes.docks[name].windowTitle(), lambda n=name: self._remove_pane(n)
@@ -2135,7 +2136,7 @@ class MainWindow(QMainWindow):
     def _history_menu(self) -> QMenu:
         """Tools > Settings > Signal history: how many samples of each signal to keep."""
         menu = QMenu("Signal history", self)
-        menu.setToolTipsVisible(True)
+        explain.in_menu(menu)
         menu.menuAction().setToolTip(HISTORY_TIP)
         group = QActionGroup(menu)
         group.setExclusive(True)
@@ -2158,7 +2159,7 @@ class MainWindow(QMainWindow):
     def _widths_menu(self) -> QMenu:
         """Tools > Settings > Column widths: fitted, or fitted until dragged."""
         menu = QMenu("Column widths", self)
-        menu.setToolTipsVisible(True)
+        explain.in_menu(menu)
         menu.menuAction().setToolTip(WIDTHS_TIP)
         group = QActionGroup(menu)
         group.setExclusive(True)
@@ -2254,7 +2255,7 @@ class MainWindow(QMainWindow):
     def _udp_menu(self) -> QMenu:
         """Tools > Settings > UDP multicast: how far it goes, and sending signals."""
         menu = QMenu("UDP multicast", self)
-        menu.setToolTipsVisible(True)
+        explain.in_menu(menu)
         menu.menuAction().setToolTip(UDP_TIP)
         group = QActionGroup(menu)
         group.setExclusive(True)
@@ -2424,7 +2425,7 @@ class MainWindow(QMainWindow):
         menu = self._plugin_menus.get(plugin)
         if menu is None:
             menu = self._plugin_menus[plugin] = QMenu(plugin, self)
-            menu.setToolTipsVisible(True)
+            explain.in_menu(menu)
         return menu
 
     def _mirror_panes(self, plugin: str) -> None:

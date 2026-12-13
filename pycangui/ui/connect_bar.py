@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QPushButton,
     QToolBar,
+    QToolButton,
 )
 
 from pycangui.core.bus import available_interfaces
@@ -209,6 +210,14 @@ class ConnectBar(QToolBar):
         self.addSeparator()
         self.addWidget(self.button)
         self.addWidget(self.filter_button)
+
+        # The arrow that opens what does not fit, which at large text is
+        # Connect and all after it. Qt leaves it to the mouse, and unnamed.
+        more = self.findChild(QToolButton, "qt_toolbar_ext_button")
+        if more is not None:
+            more.setFocusPolicy(Qt.TabFocus)
+            more.setAccessibleName("More of the connection bar")
+            more.setToolTip("Show the controls there is no room for, Connect among them.")
 
         channels.channel_added.connect(self._refresh_selector)
         channels.channel_removed.connect(self._refresh_selector)

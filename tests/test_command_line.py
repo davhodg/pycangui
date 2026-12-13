@@ -385,3 +385,19 @@ def test_an_answer_that_comes_during_the_writing_still_counts(name):
     finally:
         first.kill()
         first.wait()
+
+
+# --- answered before there is a window ---------------------------------------------------------
+@pytest.mark.parametrize(("argument", "code"), [("--help", 0), ("--wrokspace", 2)])
+def test_help_and_a_mistake_are_answered_with_no_screen_to_draw_on(home, argument, code):
+    import os
+
+    done = subprocess.run(
+        [sys.executable, "-m", "pycangui", argument],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        env={**os.environ, "QT_QPA_PLATFORM": "there-is-none"},
+    )
+    assert done.returncode == code
+    assert done.stderr if code else done.stdout

@@ -17,7 +17,7 @@ from PySide6.QtGui import QAction, QFont
 from PySide6.QtWidgets import QLabel, QMenu, QWidget
 
 from pycangui.core.pause import BY_HAND, TrafficPause, described
-from pycangui.ui import icons
+from pycangui.ui import explain, icons
 
 PAUSE_TEXT = "Pause automatic traffic"
 RESUME_TEXT = "Resume automatic traffic"
@@ -87,7 +87,7 @@ class PauseStatus(QLabel):
     def menu(self) -> QMenu:
         """The right-click, built apart from being shown so it can be looked at."""
         menu = QMenu(self)
-        menu.setToolTipsVisible(True)
+        explain.in_menu(menu)
         menu.addAction(self.pause_action)
         menu.addAction(self.stop_action)
         return menu

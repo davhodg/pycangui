@@ -27,7 +27,7 @@ from PySide6.QtGui import QAction, QActionGroup, QFontMetrics
 from PySide6.QtWidgets import QApplication, QItemEditorFactory, QMenu, QWidget
 
 from pycangui import resources
-from pycangui.ui import fonts
+from pycangui.ui import explain, fonts
 
 SETTING = "appearance/theme"
 SYSTEM, LIGHT, DARK = "system", "light", "dark"
@@ -252,7 +252,7 @@ def menu(parent: QWidget, settings: QSettings | None = None) -> QMenu:
     the menu's own tooltip says the style as well.
     """
     out = QMenu(TITLE, parent)
-    out.setToolTipsVisible(True)
+    explain.in_menu(out)
     group = QActionGroup(out)
     group.setExclusive(True)
     current = chosen(settings)

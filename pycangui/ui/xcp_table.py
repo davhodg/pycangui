@@ -33,7 +33,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from pycangui.ui import fonts, icons, plot_colours
+from pycangui.ui import fonts, icons, plot_colours, plot_marks
 from pycangui.ui.dialog import Dialog
 from pycangui.xcp.a2l import AXIS_PTS, CUBOID, INDEX_AXES, MAP, Axis, Parameter
 from pycangui.xcp.manager import XcpManager
@@ -310,8 +310,8 @@ class TableWindow(Dialog):
                 xs if pairs else [],
                 ys if pairs else [],
                 pen=pg.mkPen(colour, width=2),
-                symbol="o",
-                symbolSize=6,
+                symbol=plot_marks.shape(index),
+                symbolSize=8 if several else 6,
                 symbolPen=colour,
                 symbolBrush=colour,
                 connect="finite",

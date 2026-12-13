@@ -33,7 +33,7 @@ from PySide6.QtWidgets import (
 from pycangui.core import workspace_files
 from pycangui.core.components import COMPONENTS
 from pycangui.core.context import Context
-from pycangui.ui import folders, fonts, icons, keep_file, messages, seedkey_view
+from pycangui.ui import explain, folders, fonts, icons, keep_file, messages, seedkey_view
 from pycangui.ui.buttons import SplitButton
 from pycangui.ui.column_widths import ColumnWidths
 from pycangui.ui.confirm import Confirmations
@@ -470,7 +470,7 @@ class XcpView(QWidget):
             "memory, and take them up again on connecting."
         )
         daq_menu = QMenu(self.daq_btn)
-        daq_menu.setToolTipsVisible(True)
+        explain.in_menu(daq_menu)
         self.store_daq_action = icons.beside(daq_menu.addAction("Store in the slave"), icons.SAVE)
         self.store_daq_action.setToolTip(
             "Store the lists the ECU is sending. Connecting again starts them\n"
@@ -531,7 +531,7 @@ class XcpView(QWidget):
         self.a2l_btn = QPushButton("A2L")
         self.a2l_btn.setToolTip(A2L_MENU_TIP)
         a2l_menu = QMenu(self.a2l_btn)
-        a2l_menu.setToolTipsVisible(True)
+        explain.in_menu(a2l_menu)
         load = icons.beside(a2l_menu.addAction("Load..."), icons.OPEN)
         load.setToolTip(
             "Read the measurements and characteristics out of an A2L, so they\n"
@@ -563,7 +563,7 @@ class XcpView(QWidget):
         )
         self.fetch_a2l_action.triggered.connect(lambda _checked=False: self._fetch_a2l())
         self.ask_menu = a2l_menu.addMenu("Ask the slave")
-        self.ask_menu.setToolTipsVisible(True)
+        explain.in_menu(self.ask_menu)
         self.ask_menu.menuAction().setToolTip(
             "GET_ID: what the slave says it is, one kind at a time, in the output.\n"
             "Which kinds a slave answers is up to it."

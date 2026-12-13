@@ -233,6 +233,14 @@ def missing_xcb_packages(load=None) -> list[str]:
 def main() -> int:
     if "--selftest" in sys.argv:
         return selftest()
+    from pycangui.core import cli
+
+    # Before Qt, which stops the program where there is no screen to draw on:
+    # over SSH or in a CI job, --help and a mistyped option are still answered.
+    options = cli.parse(sys.argv)
+    asked = options.help or bool(options.problem)
+    if asked and can_print(problem=bool(options.problem)):
+        return tell(options.problem or cli.USAGE, problem=bool(options.problem))
     if uses_xcb() and (missing := missing_xcb_packages()):
         sys.stderr.write(
             "Qt needs libraries this system does not have to draw the window. On Debian,\n"
@@ -244,10 +252,7 @@ def main() -> int:
     app.setApplicationName(APP_NAME)
     app.setOrganizationName(APP_NAME)  # QSettings uses these two for the registry/ini path
     set_icon(app)
-    from pycangui.core import cli
-
-    options = cli.parse(sys.argv)
-    if options.help or options.problem:
+    if asked:
         return tell(options.problem or cli.USAGE, problem=bool(options.problem))
     # Before the notice and the libraries: a file double-clicked while
     # pycangui is open goes to that one, and this one has nothing more to do.
@@ -262,9 +267,10 @@ def main() -> int:
 
         workspaces.use(options.workspace)
     # Before anything is drawn, so the notice is already in the colours chosen.
-    from pycangui.ui import theme
+    from pycangui.ui import explain, theme
 
     theme.apply(theme.chosen())
+    explain.follow(app)
     timing.mark("Qt started")
     # From here on, which package each imported second belongs to. Installed
     # after Qt because Qt is already in by now, and its cost is its own line.
@@ -310,7 +316,9 @@ def main() -> int:
     if options.skip_notice:
         load()
     elif not accept_notice(while_shown=load):
-        return 0
+        # Quitting here is a choice, and not a failure -- unless a script was
+        # to be run: whatever started it must not take 0 for "it ran".
+        return 0 if options.run is None else 1
     # Its own line, because the libraries load behind the notice and the
     # window is built after it: without this, every step between the two
     # carries however long somebody took to read the notice and press
@@ -388,13 +396,17 @@ def run_when_started(window, script, loaded: dict) -> None:
     window.started.connect(run)
 
 
+def can_print(problem: bool) -> bool:
+    """Whether there is a terminal, or a file, for ``tell`` to write to."""
+    return (sys.stderr if problem else sys.stdout) is not None
+
+
 def tell(text: str, problem: bool) -> int:
     """Say something about the command line before there is a window: on the
     terminal if there is one, or in a message box if there is not -- pip's
     launcher and the installed pycangui.exe have none."""
-    stream = sys.stderr if problem else sys.stdout
-    if stream is not None:
-        stream.write(text + "\n")
+    if can_print(problem):
+        (sys.stderr if problem else sys.stdout).write(text + "\n")
     else:
         from pycangui.ui import messages
 

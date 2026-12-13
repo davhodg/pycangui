@@ -67,7 +67,7 @@ from pycangui.core.context import Context
 from pycangui.core.dbc import DbcDecoder
 from pycangui.core.named_values import named, number_in, with_its_name
 from pycangui.core.tx_fields import Checksum, Counter
-from pycangui.ui import fonts, icons, theme
+from pycangui.ui import explain, fonts, icons, theme
 from pycangui.ui.column_widths import ColumnWidths
 from pycangui.ui.confirm import Confirmations, is_real
 from pycangui.ui.dialog import Dialog
@@ -561,7 +561,7 @@ class TxView(QWidget):
         add = icons.beside(QPushButton("Add"), icons.ADD)
         add.setToolTip("Add a message: raw bytes, one from the DBC, or a CANopen RPDO")
         self.add_menu = QMenu(add)
-        self.add_menu.setToolTipsVisible(True)
+        explain.in_menu(self.add_menu)
         raw_action = self.add_menu.addAction("Raw message")
         raw_action.triggered.connect(lambda _=False: self.add_message(dict(DEFAULT_RAW)))
         dbc_action = self.add_menu.addAction("From DBC...")

@@ -24,7 +24,7 @@ from pycangui.core.bus import BusManager
 from pycangui.core.channels import Channels
 from pycangui.core.context import Context
 from pycangui.core.logging import READ_FILTER, Player
-from pycangui.ui import folders, icons, messages
+from pycangui.ui import explain, folders, icons, messages
 from pycangui.ui.confirm import Confirmations, is_real
 
 SPEEDS = (0.1, 0.5, 1.0, 2.0, 5.0, 20.0)
@@ -58,7 +58,7 @@ class ReplayAction(QObject):
         # The ticks are in the submenus -- which file, which speed, whether it
         # loops -- so that this menu can have icons: none has both.
         self.menu = QMenu(toolbar)
-        self.menu.setToolTipsVisible(True)
+        explain.in_menu(self.menu)
         #: The file loaded, greyed: what Replay will play, seen without
         #: opening anything or hovering over the button.
         self.loaded = self.menu.addAction("")
@@ -66,7 +66,7 @@ class ReplayAction(QObject):
         browse = icons.beside(self.menu.addAction("Choose file..."), icons.OPEN)
         browse.triggered.connect(self._browse)
         self.recent_menu = self.menu.addMenu("Recent files")
-        self.recent_menu.setToolTipsVisible(True)
+        explain.in_menu(self.recent_menu)
         icons.beside(self.recent_menu.menuAction(), icons.LIST)
         self._recent_group = QActionGroup(self)
         self.menu.addSeparator()

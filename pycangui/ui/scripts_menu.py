@@ -22,7 +22,7 @@ from PySide6.QtCore import QObject, Signal
 from PySide6.QtWidgets import QMenu, QWidget
 
 from pycangui.core import workspace_files
-from pycangui.ui import folders, icons, messages
+from pycangui.ui import explain, folders, icons, messages
 
 if TYPE_CHECKING:
     from pycangui.core.context import Context
@@ -51,7 +51,7 @@ class ScriptsMenu(QObject):
         self.window = window
         self.ctx = ctx
         self.recent_menu = QMenu("Recent scripts", window)  # goes with the window
-        self.recent_menu.setToolTipsVisible(True)
+        explain.in_menu(self.recent_menu)
         self.recent_menu.aboutToShow.connect(self._build_recent)
 
     def install(self, file_menu: QMenu) -> None:

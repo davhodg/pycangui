@@ -30,10 +30,16 @@ USAGE = """pycangui [--workspace NAME] [--run SCRIPT] [--skip-start-warning] [FI
                      real equipment, for a run nobody is there to answer.
                      Every other question is still asked unless its box
                      was ticked before
+  --timing           write where the time to start went in the Event Log
+  --selftest         check that this copy is complete, and exit: 0 if it is
+  --help, -h         this text
   FILE               a DCF or EDS to open in the CANopen pane, or a CAN
                      database (.dbc, .kcd, .sym, .arxml) to load. Used
                      alone, it goes to the pycangui already open, if there
-                     is one."""
+                     is one.
+
+Exit codes: 0 when pycangui is closed, 1 when it could not start or the script
+was not run, 2 for a command line it cannot follow, and the script's with --run."""
 
 #: What a file on the command line can be: a double-clicked DCF or EDS, which
 #: goes to the CANopen pane, or a database, which is loaded.

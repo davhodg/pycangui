@@ -50,7 +50,7 @@ from pycangui.core.updates import is_newer as version_is_newer
 from pycangui.core.worker import Worker
 from pycangui.help import manual_text
 from pycangui.ui import diagnostics as diagnostics_report
-from pycangui.ui import fonts, icons, messages, theme
+from pycangui.ui import explain, fonts, icons, messages, theme
 from pycangui.ui.diagnostics import DiagnosticsDialog
 from pycangui.ui.dialog import Dialog
 
@@ -534,6 +534,7 @@ class HelpMenu(QObject):
         self.diagnostics: DiagnosticsDialog | None = None
 
         menu = window.menuBar().addMenu("&Help")
+        explain.in_menu(menu)
         icons.beside(menu.addAction("Documentation", self._open_docs), icons.HELP)
         icons.beside(menu.addAction("Diagnostics...", self._show_diagnostics), icons.DIAGNOSTICS)
         ids = icons.beside(
@@ -544,6 +545,10 @@ class HelpMenu(QObject):
             "name comes from: the databases loaded, the CANopen nodes known,\n"
             "and the addresses in the UDS and XCP panes."
         )
+        # The keys are written, not set: every window has the shortcut itself,
+        # and two of the same in one window cancel each other out.
+        said = menu.addAction(f"{explain.TEXT}\t{explain.KEYS}", explain.explain)
+        said.setToolTip(explain.TIP)
         menu.addSeparator()
         self.check_action = icons.beside(
             menu.addAction("Check for updates...", self._check_for_updates), icons.UPDATES

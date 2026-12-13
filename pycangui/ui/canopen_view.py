@@ -81,6 +81,7 @@ from pycangui.ui import (
     canopen_login,
     canopen_settings,
     edited_look,
+    explain,
     folders,
     fonts,
     icons,
@@ -99,6 +100,7 @@ from pycangui.ui.lss_view import LssView
 from pycangui.ui.od_poll import DEFAULT_HZ, DictionaryPoll
 from pycangui.ui.pdo_view import PdoConfigView
 from pycangui.ui.persist import remember
+from pycangui.ui.wrap_row import WrapRow
 
 #: The devices, by identity, whose EDS question was cancelled: not asked
 #: again in this workspace until an EDS is loaded for one by hand.
@@ -316,7 +318,7 @@ class _MenuButton(QPushButton):
         super().__init__(text)
         self.setToolTip(tip)
         menu = QMenu(self)
-        menu.setToolTipsVisible(True)
+        explain.in_menu(menu)
         self.setMenu(menu)
 
     def add(self, text: str, tip: str, slot) -> QAction:
@@ -414,7 +416,7 @@ class CanopenView(QWidget):
         self.nodes.setContextMenuPolicy(Qt.CustomContextMenu)
         self.nodes.customContextMenuRequested.connect(self._node_menu)
         # Under the list, because each is about the node highlighted in it.
-        node_bar = QHBoxLayout()
+        node_bar = WrapRow()
         # The two ways a row gets into the list, under one button: a node
         # that has not been heard from, or a file with no node at all.
         self.add_menu_btn = _MenuButton("Add / Open", ADD_MENU_TIP)
@@ -559,7 +561,7 @@ class CanopenView(QWidget):
         # are services the whole bus hears, and NMT with no node selected
         # goes to every node on it. Add node is up here for the same reason:
         # it acts on the list rather than on a row of it.
-        nmt_bar = QHBoxLayout()
+        nmt_bar = WrapRow()
         nmt_bar.addWidget(self.add_menu_btn)
         nmt_bar.addWidget(self.remove_btn)
         nmt_bar.addSpacing(8)
@@ -747,9 +749,9 @@ class CanopenView(QWidget):
         # Settings belongs with them. Below it, everything that acts on the
         # node highlighted in it -- two rows of those, because nine buttons
         # on one line is wider than a docked pane.
-        top_l.addLayout(nmt_bar)
+        top_l.addWidget(nmt_bar)
         top_l.addWidget(self.nodes)
-        top_l.addLayout(node_bar)
+        top_l.addWidget(node_bar)
         objects = QWidget()
         objects_l = QVBoxLayout(objects)
         objects_l.setContentsMargins(0, 0, 0, 0)

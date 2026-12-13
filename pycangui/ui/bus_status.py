@@ -27,7 +27,7 @@ from pycangui.core import bus_health
 from pycangui.core.channels import Channels
 from pycangui.core.context import Context
 from pycangui.core.filters import describe
-from pycangui.ui import fonts, icons, message_filter, text_colours
+from pycangui.ui import explain, fonts, icons, message_filter, text_colours
 from pycangui.ui.message_filter import (
     BLINK_MS,
     FILTER_TIP,
@@ -91,7 +91,7 @@ class ChannelIndicator(QToolButton):
         self.setPopupMode(QToolButton.InstantPopup)
         self.setStyleSheet("QToolButton::menu-indicator { image: none; }")
         menu = QMenu(self)
-        menu.setToolTipsVisible(True)
+        explain.in_menu(menu)
         self.recover_action = icons.beside(
             menu.addAction("Recover from bus off", self._recover), icons.RECOVER
         )

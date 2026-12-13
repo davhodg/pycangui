@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
 
 from pycangui.core.named_values import shown
 from pycangui.core.signals import SignalHub
-from pycangui.ui import fonts
+from pycangui.ui import explain, fonts
 from pycangui.ui.column_widths import ColumnWidths
 from pycangui.ui.tick_cells import TickCells
 
@@ -429,7 +429,7 @@ class SignalsView(QWidget):
         name = "Y2" if axis == RIGHT else "Y1"
         group = None if item is None else (item.parent() or item)
         menu = QMenu(self)
-        menu.setToolTipsVisible(True)
+        explain.in_menu(menu)
         if group is not None:
             title = group.text(0)
             menu.addAction(f"Plot all of {title} on {name}", lambda: self.plot_all(axis, group))
@@ -440,7 +440,7 @@ class SignalsView(QWidget):
         menu.addAction("Unplot all", self.unplot_all)
         menu.addSeparator()
         columns = menu.addMenu("Columns")
-        columns.setToolTipsVisible(True)
+        explain.in_menu(columns)
         for column_name, column in OPTIONAL.items():
             action = columns.addAction(column_name)
             action.setCheckable(True)

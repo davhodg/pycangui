@@ -43,7 +43,7 @@ from pycangui.core import workspace_files, workspace_package, workspaces
 from pycangui.core.context import Context
 from pycangui.core.plugin_package import PackageError
 from pycangui.core.settings import Settings
-from pycangui.ui import folders, icons, messages
+from pycangui.ui import explain, folders, icons, messages
 from pycangui.ui.dialog import Dialog
 
 NEW_TIP = (
@@ -113,7 +113,7 @@ class WorkspaceMenu(QObject):
         self.window = window
         self.ctx = ctx
         self.menu = QMenu("Workspace", window)  # goes with the window
-        self.menu.setToolTipsVisible(True)
+        explain.in_menu(self.menu)
         self._build()
 
     def _build(self) -> None:
@@ -125,7 +125,7 @@ class WorkspaceMenu(QObject):
         save_as.setToolTip(SAVE_AS_TIP)
 
         switch = icons.beside(self.menu.addMenu("Switch to"), icons.SWITCH)
-        switch.setToolTipsVisible(True)
+        explain.in_menu(switch)
         switch.setToolTip(SWITCH_TIP)
         for name in workspaces.names():
             action = switch.addAction(name, lambda n=name: self._switch(n))

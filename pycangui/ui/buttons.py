@@ -17,6 +17,8 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QMenu, QPushButton, QToolButton
 
+from pycangui.ui import explain
+
 
 class SplitButton(QToolButton):
     """Pressed, it calls ``pressed``; its arrow opens the menu ``add`` fills."""
@@ -30,7 +32,7 @@ class SplitButton(QToolButton):
         self.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         self.clicked.connect(lambda _checked=False: pressed())
         menu = QMenu(self)
-        menu.setToolTipsVisible(True)
+        explain.in_menu(menu)
         self.setMenu(menu)
         # As tall as an ordinary button, which it sits in a row with: a tool
         # button is drawn shorter.

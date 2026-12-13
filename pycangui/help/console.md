@@ -55,7 +55,8 @@ pycangui --workspace rig --run check.py --skip-start-warning
 `--run` starts pycangui, waits for the window and the workspace's
 [startup hook](hooks.md), runs the script with the names above, and closes.
 The exit code is the script's -- 0 when it runs to the end, *n* for
-`sys.exit(n)`, 1 for an exception or `sys.exit("why")` -- which is what a
+`sys.exit(n)`, 1 for an exception or `sys.exit("why")`, or where the script was
+not run at all, and 2 for a command line pycangui cannot follow -- which is what a
 production line or a CI job reads. What it prints goes to the terminal when
 there is one, and to the [Event Log](event-log.md) always, with the exit code.
 

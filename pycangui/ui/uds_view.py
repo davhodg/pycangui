@@ -71,7 +71,7 @@ from pycangui.uds.manager import (
     parse_bytes,
 )
 from pycangui.uds.standard import MAX_SECURITY_LEVEL, security_pair, seed_subfunction
-from pycangui.ui import edited_look, folders, fonts, icons, seedkey_view, uds_sequence
+from pycangui.ui import edited_look, explain, folders, fonts, icons, seedkey_view, uds_sequence
 from pycangui.ui.buttons import SplitButton
 from pycangui.ui.confirm import Confirmations
 from pycangui.ui.persist import remember
@@ -1044,7 +1044,7 @@ class UdsView(QWidget):
         ):
             button.setToolTip(tip)
             menu = QMenu(button)
-            menu.setToolTipsVisible(True)
+            explain.in_menu(menu)
             for step in sequence.STEPS:
                 if step.phase != phase:
                     continue

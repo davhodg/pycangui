@@ -18,7 +18,6 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QDialog,
     QDialogButtonBox,
-    QHBoxLayout,
     QLabel,
     QLineEdit,
     QListWidget,
@@ -38,6 +37,7 @@ from pycangui.ui import edited_look, fonts, icons, messages, pre_operational, te
 from pycangui.ui.column_widths import ColumnWidths
 from pycangui.ui.dialog import Dialog
 from pycangui.ui.edit_columns import EditColumns
+from pycangui.ui.wrap_row import WrapRow
 
 COL_NAME, COL_COBID, COL_ENABLED, COL_TRANS, COL_INHIBIT, COL_TIMER, COL_BITS = range(7)
 
@@ -212,7 +212,7 @@ class PdoConfigView(QWidget):
         self.write_btn = write = QPushButton()
         write.clicked.connect(self._write)
         self.hint = QLabel()
-        bar = QHBoxLayout()
+        bar = WrapRow()
         for b in (read, add, remove, up, down, write):
             bar.addWidget(b)
         bar.addStretch()
@@ -221,7 +221,7 @@ class PdoConfigView(QWidget):
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(2, 2, 2, 2)
-        layout.addLayout(bar)
+        layout.addWidget(bar)
         layout.addWidget(self.tree)
 
         manager.pdo_config.connect(self._on_config_changed)

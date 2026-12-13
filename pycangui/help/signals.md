@@ -69,6 +69,12 @@ custom panes as well. Each has its own set of curve colours, picked so that
 every one stands out clearly from its background, and the first signal plotted
 is blue in all of them.
 
+**Shapes on the curves**, in the same menu, puts a circle, a square, a triangle
+and so on along each curve and beside its name in the legend, for telling them
+apart by more than their colour. They mark the curve and not the samples. Every
+plot follows it, and it is kept on this computer. The graph of an XCP table
+always has a different shape for each line.
+
 The filter box above the list narrows it to the signals whose names match.
 **Right-click** the list, or its *Plot Y1* or *Plot Y2* heading, to plot or
 unplot several at once: *Plot all* and *Unplot all* for every signal, and over
