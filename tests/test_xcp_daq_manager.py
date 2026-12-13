@@ -6,6 +6,7 @@ when paused, and on pycangui's clock."""
 
 from __future__ import annotations
 
+import threading
 import time
 
 import pytest
@@ -48,6 +49,11 @@ def stack(app, tmp_path, monkeypatch, demo_device):
     manager.set_ids(0x7A0, 0x7A1, False)
     manager.connect_slave()
     wait_until(lambda: manager.events)
+    # The events are known before connecting has finished, and a test that sends a
+    # command of its own must not do so while the worker is waiting for an answer.
+    finished = threading.Event()
+    manager._submit("connected", finished.set)
+    wait_until(finished.is_set)
     yield manager, hub, bus, demo["xcp_slave"], ctx
     manager.shutdown()
     bus.disconnect_bus()
