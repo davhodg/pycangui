@@ -5,7 +5,7 @@ by shape, and a toolbar whose overflow the keyboard can open."""
 
 import numpy as np
 import pytest
-from PySide6.QtCore import QSettings, Qt
+from PySide6.QtCore import QEvent, QSettings, Qt
 from PySide6.QtGui import QFont, QFontDatabase, QShortcut
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
@@ -14,7 +14,10 @@ from PySide6.QtWidgets import (
     QDialog,
     QLineEdit,
     QMenu,
+    QPlainTextEdit,
     QPushButton,
+    QScrollArea,
+    QTabBar,
     QTableWidget,
     QTableWidgetItem,
     QToolButton,
@@ -24,7 +27,7 @@ from PySide6.QtWidgets import (
 )
 
 from pycangui.core.signals import SignalHub
-from pycangui.ui import explain, plot_marks
+from pycangui.ui import announce, explain, focus_ring, plot_marks
 from pycangui.ui.plot_view import PlotView
 from pycangui.ui.wrap_row import WrapRow
 
@@ -84,10 +87,10 @@ def test_a_dialog_has_the_keys_once_it_has_the_focus(app):
     assert QApplication.focusWidget() is box
     QTest.keyClick(box, Qt.Key_F1, Qt.ControlModifier)
     assert QToolTip.isVisible() and QToolTip.text() == "what it is for"
-    assert len(dialog.findChildren(QShortcut)) == 1
+    kept = len(dialog.findChildren(QShortcut))
     QTest.keyClick(box, Qt.Key_F1, Qt.ControlModifier)
     app.processEvents()
-    assert len(dialog.findChildren(QShortcut)) == 1, "one to a window, however often it is used"
+    assert len(dialog.findChildren(QShortcut)) == kept, "one to a window, however often it is used"
     dialog.close()
 
 
@@ -246,3 +249,159 @@ def test_a_curve_plotted_after_one_is_taken_off_does_not_take_anothers_colour(ap
     view.set_plotted(keys[2], True)
     colours = [view._curves[k].opts["pen"].color().name() for k in (keys[1], keys[2])]
     assert colours[0] != colours[1]
+
+
+# --- what is greyed ----------------------------------------------------------------------------
+def test_the_greyed_controls_nearest_the_focus_are_explained(app):
+    window = QWidget()
+    outer = QVBoxLayout(window)
+    near, far = QWidget(), QWidget()
+    outer.addWidget(near)
+    outer.addWidget(far)
+    row = QVBoxLayout(near)
+    box, waiting, hidden = QLineEdit(), QPushButton("&Send"), QPushButton("Gone")
+    for widget in (box, waiting, hidden):
+        row.addWidget(widget)
+    waiting.setEnabled(False)
+    waiting.setToolTip("needs a node")
+    hidden.setEnabled(False)
+    hidden.setToolTip("never shown")
+    hidden.hide()
+    other = QPushButton("Far", far)
+    other.setEnabled(False)
+    other.setToolTip("elsewhere")
+    said, _where = explain.greyed(box)
+    assert "Send" in said and "needs a node" in said
+    assert "never shown" not in said and "elsewhere" not in said
+    waiting.setEnabled(True)
+    assert "elsewhere" in explain.greyed(box)[0], "then whatever is further off"
+    other.setEnabled(True)
+    assert explain.greyed(box)[0] == explain.NOTHING_GREYED
+
+
+# --- said aloud --------------------------------------------------------------------------------
+@pytest.fixture
+def heard(app, monkeypatch):
+    window = QWidget()
+    announcer = announce.Announcer(window)
+    said = []
+    monkeypatch.setattr(announce.Announcer, "is_heard", staticmethod(lambda: True))
+    monkeypatch.setattr(announcer, "_announce", lambda text, urgent: said.append((text, urgent)))
+    yield announcer, said
+    window.deleteLater()
+
+
+def test_what_comes_close_together_is_said_together_and_not_all_of_it(heard):
+    announcer, said = heard
+    for i in range(10):
+        announcer.say(f"failure {i}", urgent=i == 4)
+        announcer.say(f"failure {i}")
+    announcer._gather.timeout.emit()
+    ((text, urgent),) = said
+    assert "failure 0" in text and "failure 9" not in text
+    assert text.count("failure 0") == 1 and urgent
+    assert str(10 - announce.AT_MOST) in text
+    announcer.say("one more")
+    announcer._gather.timeout.emit()
+    assert said[-1] == ("one more", False), "and the next starts afresh"
+
+
+def test_only_the_first_line_is_said_and_not_at_any_length():
+    assert announce.first_line("\n one \ntwo") == "one"
+    assert len(announce.first_line("x" * 10_000)) < 300
+
+
+def test_nothing_is_gathered_with_no_screen_reader(app, monkeypatch):
+    monkeypatch.setattr(announce.Announcer, "is_heard", staticmethod(lambda: False))
+    window = QWidget()
+    announcer = announce.Announcer(window)
+    announcer.say("unheard")
+    assert not announcer._waiting and not announcer._gather.isActive()
+
+
+def test_an_announcement_is_taken_by_qt(app):
+    window = QWidget()
+    for urgent in (False, True):
+        announce.Announcer(window)._announce("said", urgent)
+
+
+def test_problems_good_news_and_the_end_of_a_job_are_said_and_chatter_is_not(
+    app, tmp_path, monkeypatch
+):
+    from pycangui.ui.main_window import MainWindow
+
+    monkeypatch.setenv("PYCANGUI_HOME", str(tmp_path))
+    QSettings().clear()
+    window = MainWindow()
+    said = []
+    monkeypatch.setattr(window.announcer, "say", lambda text, urgent=False: said.append(urgent))
+    window.events.information("chatter")
+    assert not said
+    window.events.warning("odd")
+    window.events.error("broken")
+    window.events.good("right again")
+    assert said == [False, True, False]
+    window.uds_view.manager.result.emit("Read: 12 34")
+    window.close()
+
+
+# --- where the focus is ---------------------------------------------------------------------------
+def test_a_list_a_text_and_a_row_of_tabs_are_ringed_once_the_keyboard_is_used(app):
+    focus_ring.follow(app)
+    window = QWidget()
+    layout = QVBoxLayout(window)
+    parts = [QLineEdit(), QTableWidget(0, 1), QPlainTextEdit(), QTabBar()]
+    parts[2].setReadOnly(True)
+    parts[2].setFocusPolicy(Qt.StrongFocus)
+    parts[3].addTab("A")
+    for part in parts:
+        layout.addWidget(part)
+    window.show()
+    window.activateWindow()
+    app.processEvents()
+
+    def ringed():
+        return [
+            p for p in parts if any(r.isVisible() for r in p.findChildren(focus_ring.FocusRing))
+        ]
+
+    parts[1].setFocus()
+    assert not ringed(), "not for a click"
+    parts[0].setFocus()
+    parts[1].setTabKeyNavigation(False)
+    for part in parts[1:]:
+        QTest.keyClick(QApplication.focusWidget(), Qt.Key_Tab)
+        assert QApplication.focusWidget() is part and ringed() == [part]
+    for part in reversed(parts[1:3]):
+        QTest.keyClick(QApplication.focusWidget(), Qt.Key_Backtab)
+        assert ringed() == [part]
+    window.resize(500, 600)
+    app.processEvents()
+    ring = next(r for r in parts[1].findChildren(focus_ring.FocusRing) if r.isVisible())
+    assert ring.geometry() == parts[1].rect()
+    parts[0].setFocus()
+    assert not ringed(), "an entry box shows it itself"
+    QTest.keyClick(parts[0], Qt.Key_Tab)
+    assert ringed() == [parts[1]]
+    parts[1].deleteLater()
+    app.sendPostedEvents(None, QEvent.DeferredDelete)
+    parts[0].setFocus()  # with the ring gone along with what it was round
+    window.close()
+
+
+def test_no_unnamed_scroll_area_is_a_stop_for_tab(app, tmp_path, monkeypatch):
+    from pycangui.ui.main_window import MainWindow
+
+    monkeypatch.setenv("PYCANGUI_HOME", str(tmp_path))
+    QSettings().clear()
+    window = MainWindow()
+    for kind in window.panes.kinds:
+        if window.panes.view(kind) is None and kind != "custom":
+            window.panes.add(kind)
+    stops = [
+        area
+        for area in window.findChildren(QScrollArea)
+        if area.focusPolicy() & Qt.TabFocus and not area.accessibleName()
+    ]
+    assert not stops
+    window.close()

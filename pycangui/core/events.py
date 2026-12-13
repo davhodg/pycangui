@@ -79,12 +79,22 @@ class EventLog(QObject):
     """The one way in. What listens is somebody else's business."""
 
     posted = Signal(str, str)  # message, level
+    #: For a screen reader to say, and not for the log. See ``announce``.
+    announced = Signal(str)
 
     def post(self, message: str, level: str = INFORMATION) -> None:
         # Emitted rather than called: messages arrive from worker threads --
         # UDS requests, the recorder, the exception hook -- and a Qt widget may
         # only be touched from the GUI thread. A queued signal is the crossing.
         self.posted.emit(str(message), level if level in LEVELS else INFORMATION)
+
+    def announce(self, message: str) -> None:
+        """Have a screen reader say that something somebody started has ended.
+
+        Warnings, errors and good news are said as they are posted; this is
+        for what is not one of those, or is shown somewhere else than the log.
+        """
+        self.announced.emit(str(message))
 
     def information(self, message: str) -> None:
         """Something happened. Worth recording, not worth interrupting for."""

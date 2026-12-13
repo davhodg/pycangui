@@ -581,6 +581,7 @@ class DatabaseView(QWidget):
         self.layout_view.chosen.connect(self.select_signal)
         self.layout_view.edit_wanted.connect(self.edit_signal)
         scroll = QScrollArea()
+        scroll.setAccessibleName("Message layout")
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QScrollArea.NoFrame)
         scroll.setWidget(self.layout_view)

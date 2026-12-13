@@ -16,7 +16,7 @@ The order of operations matters, so the pane is laid out as the workflow:
 
 from __future__ import annotations
 
-from PySide6.QtCore import Slot
+from PySide6.QtCore import Qt, Slot
 from PySide6.QtWidgets import (
     QComboBox,
     QFrame,
@@ -170,6 +170,7 @@ class LssView(QWidget):
         steps_layout.addStretch()
 
         scroll = QScrollArea()
+        scroll.setFocusPolicy(Qt.NoFocus)  # Tab goes to what is in it, and scrolls to that
         scroll.setWidget(steps)
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)

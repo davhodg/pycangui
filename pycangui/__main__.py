@@ -267,10 +267,11 @@ def main() -> int:
 
         workspaces.use(options.workspace)
     # Before anything is drawn, so the notice is already in the colours chosen.
-    from pycangui.ui import explain, theme
+    from pycangui.ui import explain, focus_ring, theme
 
     theme.apply(theme.chosen())
     explain.follow(app)
+    focus_ring.follow(app)
     timing.mark("Qt started")
     # From here on, which package each imported second belongs to. Installed
     # after Qt because Qt is already in by now, and its cost is its own line.

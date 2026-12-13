@@ -619,6 +619,7 @@ class XcpView(QWidget):
         layout.addWidget(self.output)
 
         manager.result.connect(self._append)
+        manager.result.connect(ctx.events.announce)  # the answer to what was asked
         manager.connected.connect(self._on_connected)
         manager.a2l_loaded.connect(lambda _n: self._populate())
         manager.a2l_loaded.connect(lambda _n: self._show_a2l())

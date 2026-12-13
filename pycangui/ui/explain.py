@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 davhodg
-"""Tooltips from the keyboard: Ctrl+F1 shows the one of what has the focus.
+"""Tooltips from the keyboard: Ctrl+F1 shows the one of what has the focus,
+and Ctrl+Shift+F1 those of the greyed controls near it, which cannot have it.
 
 A tooltip needs a mouse held still over something. Much of what pycangui
 explains is in them, and somebody working from the keyboard had no way to it.
@@ -32,6 +33,14 @@ TIP = (
     f"over it does. {KEYS} does it anywhere, in a dialog or an open menu as well;\n"
     "pressed again, or on moving to something else, it goes away."
 )
+GREYED_KEYS = "Ctrl+Shift+F1"
+GREYED_TEXT = "Explain what is greyed"
+GREYED_TIP = (
+    "Lists the greyed controls nearest to whatever has the keyboard focus, with the\n"
+    "explanation of each. The keyboard skips a greyed control, so this is how to ask\n"
+    f"about one. {GREYED_KEYS} does it anywhere."
+)
+NOTHING_GREYED = "Nothing is greyed here."
 #: Until the focus moves, however long somebody takes to read it.
 SHOWN_MS = 600_000
 _NAME = "explain_shortcut"
@@ -59,6 +68,32 @@ def explanation(widget: QWidget | None) -> tuple[str, QWidget | None, QRect]:
     return "", None, QRect()
 
 
+def _name(widget: QWidget) -> str:
+    """What a control is called: its name for a screen reader, or the words on it."""
+    said = widget.accessibleName() or str(widget.property("text") or "")
+    return said.replace("&", "").strip()
+
+
+def greyed(widget: QWidget | None) -> tuple[str, QWidget | None]:
+    """The greyed controls nearest to a widget, with each one's tooltip, and
+    what they are in: the smallest thing round the widget with any in it."""
+    while widget is not None:
+        found = [
+            f"{name}: {each.toolTip()}"
+            for each in widget.findChildren(QWidget)
+            if not each.isEnabled()
+            and each.toolTip()
+            and each.isVisibleTo(widget)
+            and (name := _name(each))
+        ]
+        if found:
+            return "\n\n".join(found), widget
+        if widget.isWindow():
+            return NOTHING_GREYED, widget
+        widget = widget.parentWidget()
+    return "", None
+
+
 def _show(text: str, over: QWidget, area: QRect) -> None:
     if not text or (QToolTip.isVisible() and QToolTip.text() == text):
         QToolTip.hideText()
@@ -72,6 +107,15 @@ def explain() -> str:
     text, over, area = explanation(QApplication.focusWidget())
     if over is not None:
         _show(text, over, area)
+    return text
+
+
+def explain_greyed() -> str:
+    """Show what is greyed near the focus and why, or put it away. What it says."""
+    focus = QApplication.focusWidget()
+    text, _where = greyed(focus)
+    if focus is not None:
+        _show(text, focus, focus.rect())
     return text
 
 
@@ -109,9 +153,10 @@ def _give_window(_old: QWidget | None, now: QWidget | None) -> None:
     window = now.window() if now is not None else None
     if window is None or window.findChild(QShortcut, _NAME, Qt.FindDirectChildrenOnly):
         return
-    shortcut = QShortcut(QKeySequence(KEYS), window)
-    shortcut.setObjectName(_NAME)
-    shortcut.activated.connect(explain)
+    for keys, does in ((KEYS, explain), (GREYED_KEYS, explain_greyed)):
+        shortcut = QShortcut(QKeySequence(keys), window)
+        shortcut.setObjectName(_NAME)
+        shortcut.activated.connect(does)
 
 
 _followed: set[int] = set()

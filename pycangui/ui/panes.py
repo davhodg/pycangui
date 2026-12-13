@@ -621,6 +621,7 @@ class Panes(QObject):
         # Wrap in a scroll area so a pane shrunk below its natural minimum gets
         # scrollbars instead of pushing its controls off screen.
         scroll = QScrollArea()
+        scroll.setFocusPolicy(Qt.NoFocus)  # Tab goes to what is in it, and scrolls to that
         scroll.setWidget(widget)
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QScrollArea.NoFrame)

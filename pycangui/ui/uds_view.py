@@ -1032,6 +1032,11 @@ class UdsView(QWidget):
         self._transferring = False  # as the manager last said
         self.sequence = sequence.Sequence(manager, self)
         self.sequence.said.connect(self._append)
+        self.sequence.finished.connect(
+            lambda worked: self.ctx.events.announce(
+                "Sequence complete" if worked else "Sequence did not complete"
+            )
+        )
         self.sequence.running.connect(lambda _on: self._show_busy())
         # The box says what is happening, whoever turned it on or off.
         self.sequence.tester_present.connect(self.tp.setChecked)
@@ -1158,6 +1163,7 @@ class UdsView(QWidget):
             controls_layout.addWidget(w)
         controls_layout.addStretch()
         scroll = _FittedScroll()
+        scroll.setFocusPolicy(Qt.NoFocus)  # Tab goes to what is in it
         scroll.setWidget(controls)
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
@@ -1173,6 +1179,7 @@ class UdsView(QWidget):
         layout.addWidget(self.output, 1)
 
         manager.result.connect(self._append)
+        manager.result.connect(ctx.events.announce)  # the answer to what was asked
         manager.opened.connect(self._on_opened)
         # Which lengths are allowed is the channel's business, not this pane's,
         # so follow it rather than asking the user to keep the two in step.

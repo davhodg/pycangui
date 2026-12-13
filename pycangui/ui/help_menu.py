@@ -549,6 +549,10 @@ class HelpMenu(QObject):
         # and two of the same in one window cancel each other out.
         said = menu.addAction(f"{explain.TEXT}\t{explain.KEYS}", explain.explain)
         said.setToolTip(explain.TIP)
+        greyed = menu.addAction(
+            f"{explain.GREYED_TEXT}\t{explain.GREYED_KEYS}", explain.explain_greyed
+        )
+        greyed.setToolTip(explain.GREYED_TIP)
         menu.addSeparator()
         self.check_action = icons.beside(
             menu.addAction("Check for updates...", self._check_for_updates), icons.UPDATES

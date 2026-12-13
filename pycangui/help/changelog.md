@@ -11,7 +11,8 @@ since the last version, and comes out in the next one.
 
 ### Added
 
-- **Ctrl+F1** shows the tooltip of whatever has the keyboard focus, in any window and in an open menu.
+- **Ctrl+F1** shows the tooltip of whatever has the keyboard focus, in any window and in an open menu; **Ctrl+Shift+F1** explains the greyed controls near it.
+- Warnings, errors, and the results of transfers and UDS requests are announced to a screen reader.
 - Signals and Plot: *Shapes on the curves*, under *View*, tells curves apart by more than their colour.
 - CAN Trace: the type of a bus error (no acknowledge, bit, stuff, form, CRC), on adapters that report it.
 
@@ -37,6 +38,7 @@ since the last version, and comes out in the next one.
 - Red, amber, green, grey and purple text has a shade for the light theme and one for the dark, so it can be read on both, as has the dot of a filtered channel.
 - The buttons of CANopen and of Signals and Plot go on to another line when there is no room, so every pane fits a 1280 pixel screen at 200 % text.
 - *Connect* and the rest of the toolbar are reached with the keyboard when large text has pushed them behind its arrow.
+- Where the keyboard is can be seen in an empty list, the Event Log and a row of tabs, and Tab no longer stops on nothing at the edge of a pane.
 - A curve plotted after another was taken off could be in the same colour as one still there.
 - `--help` and a mistake on the command line are answered without a screen, and a `--run` quit at the notice no longer exits with 0.
 - The *Counter and checksum* dialog scrolls when it is taller than the screen, with its buttons in sight.

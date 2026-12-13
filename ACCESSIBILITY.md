@@ -33,10 +33,11 @@ Checked means tried by the maintainer, on Windows 11. Each line says how.
 | Display scaling | In daily use at 125 %. Not tried at 200 %. |
 | Large text | Lists, entry boxes, tick boxes and title-bar buttons follow the system's text size. Every pane was measured with text at 200 % and fits a 1280 pixel wide screen, and nothing in a dialog is cut off at 200 %. Tests check both. Measured from pictures of the window, and not yet tried on a screen at that size. |
 | Colour as the only signal | Gone through in the code: what a colour says is also said in words, in bold or italics, or by a line under it. The curves of a plot can have a shape each: *View > Shapes on the curves*. |
+| Where the focus is | Every kind of control was looked at with the focus, in both themes, drawn in Windows 11's style and in Fusion. Lists, text and rows of tabs have a line round them, as a style does not always mark those. |
 | Keyboard only | Not yet tried throughout. A test checks that Tab goes through each pane and dialog in the order on screen, and that no table keeps it. *Record*, *Pin* and *Detach* are reached with Tab, and the plot's cursors move from the keyboard. |
-| Tooltips | **Ctrl+F1** shows the one of whatever has the keyboard focus, in every window and in an open menu. A screen reader is given it as the control's description. |
+| Tooltips | **Ctrl+F1** shows the one of whatever has the keyboard focus, in every window and in an open menu. A screen reader is given it as the control's description. **Ctrl+Shift+F1** lists the greyed controls nearby with theirs. |
 | Command line | `--help` says what each option does and needs no screen. Each way to fail exits with a code that is not zero, and says why. |
-| Screen reader | Not yet tried, with any of them. Every control in the panes, the custom panes and pycangui's own dialogs has a name for one to say, which a test checks. |
+| Screen reader | Not yet tried, with any of them. Every control in the panes, the custom panes and pycangui's own dialogs has a name for one to say, which a test checks. Warnings, errors, channels connecting and disconnecting, recording, and the answers and results of UDS, XCP, CCP and CANopen firmware are announced as they happen; how that sounds has not been tried. |
 | Linux and macOS | pycangui runs and is tested on both. Neither has been checked for any of the above. |
 
 ## Known limitations
@@ -44,7 +45,6 @@ Checked means tried by the maintainer, on Windows 11. Each line says how.
 - What the **plot** shows is not described to a screen reader.
 - The curves of a plot are told apart by their colour alone until *Shapes on the curves* is turned
   on.
-- Why a button is greyed is in its tooltip, which needs a mouse: the keyboard skips a greyed button.
 - At 200 % text and a 1280 pixel wide screen, *Connect* and what follows it are behind the arrow at
   the end of the toolbar. Tab reaches the arrow, and Space opens it.
 - The icons in menus stay the same size however large the text is. The words beside them grow.

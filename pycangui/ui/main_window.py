@@ -51,7 +51,7 @@ from pycangui.core.context import Context
 from pycangui.core.dbc import DbcDecoder
 from pycangui.core.detect import DEMO_CHANNEL, summarise
 from pycangui.core.device import Devices
-from pycangui.core.events import PROBLEMS, EventLog, with_level, with_time
+from pycangui.core.events import ERROR, GOOD, PROBLEMS, EventLog, with_level, with_time
 from pycangui.core.excepthook import ExceptionLogger
 from pycangui.core.export import write_csv
 from pycangui.core.hooks import Hooks
@@ -67,6 +67,7 @@ from pycangui.j1939.manager import J1939Manager
 from pycangui.nodes import DEMO, DEMO_NAME
 from pycangui.uds.manager import UdsManager
 from pycangui.ui import (
+    announce,
     clear_menu,
     column_widths,
     event_colours,
@@ -342,6 +343,8 @@ class MainWindow(QMainWindow):
         self._log_times = QSettings().value(LOG_TIMES_KEY, False, type=bool)
         self._surfacing = False
         self.events.posted.connect(self._on_event)
+        self.announcer = announce.Announcer(self)
+        self.events.announced.connect(self.announcer.say)
 
         # --- user context, hooks, protocol managers -------------------------
         self.ctx = Context(events=self.events)
@@ -2015,6 +2018,8 @@ class MainWindow(QMainWindow):
         self.log.viewport().update()
         if at_end:
             bar.setValue(bar.maximum())
+        if level in PROBLEMS or level == GOOD:
+            self.announcer.say(with_level(message, level), urgent=level == ERROR)
         if level in PROBLEMS:
             self.recent_problems.append((f"{datetime.now():%H:%M:%S}", level, message))
             self._surface_log()
@@ -2779,8 +2784,10 @@ class MainWindow(QMainWindow):
         bus = self.channels.get(name)
         if connected and bus is not None:
             self.events.information(f"{name} connected: {bus.description}")
+            self.events.announce(f"{name} connected")
         else:
             self.events.information(f"{name} disconnected")
+            self.events.announce(f"{name} disconnected")
 
     # --- recording -----------------------------------------------------------
     @Slot(bool)
@@ -2809,7 +2816,9 @@ class MainWindow(QMainWindow):
         self.record_item.setText("Stop recording" if recording else "Record...")
         if recording:
             self.events.information(f"Recording to {path}")
+            self.events.announce("Recording")
         else:
+            self.events.announce("Recording stopped")
             self.events.information(
                 f"Recording stopped: {self.recorder.path}, {self.recorder.summary()}"
             )

@@ -375,3 +375,4 @@ class FirmwareTab(QWidget):
             return
         self.state.setText(f"{what}: done.")
         self._say(f"{what}: done.")
+        self.ctx.events.announce(f"Firmware: {what}: done.")
