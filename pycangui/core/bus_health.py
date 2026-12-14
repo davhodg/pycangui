@@ -14,7 +14,8 @@ say is read its own way:
 
 * **socketcan** puts it in the error frames: the identifier carries flags, and
   a controller problem has its detail in the second data byte.
-* **PCAN** answers a status query with counter-limit and bus-off bits.
+* **PCAN** answers a status query with counter-limit and bus-off bits, or with
+  a fault of its own, as when it has been unplugged.
 * **IXXAT** reports bus off through python-can's ``state`` as ``ERROR``.
 
 Everything else -- Kvaser, Vector, the virtual bus -- reports nothing, and is
@@ -31,9 +32,10 @@ OK = "ok"
 WARNING = "warning"
 PASSIVE = "error passive"
 BUS_OFF = "bus off"
+FAULT = "adapter fault"  # the adapter itself, not the bus: unplugged, say
 
 #: Worst first, for picking between what the adapter says and what is seen.
-SEVERITY = {DOWN: 0, OK: 1, WARNING: 2, PASSIVE: 3, BUS_OFF: 4}
+SEVERITY = {DOWN: 0, OK: 1, WARNING: 2, PASSIVE: 3, BUS_OFF: 4, FAULT: 5}
 
 # linux/can/error.h
 CAN_ERR_CRTL = 0x004  # controller problem, detail in data[1]
@@ -50,6 +52,11 @@ PCAN_ERROR_BUSLIGHT = 0x00004
 PCAN_ERROR_BUSHEAVY = 0x00008
 PCAN_ERROR_BUSOFF = 0x00010
 PCAN_ERROR_BUSPASSIVE = 0x40000
+PCAN_ERROR_REGTEST = 0x00100  # the controller's registers failed their test
+PCAN_ERROR_NODRIVER = 0x00200
+PCAN_ILLEGAL_HANDLE = 0x01000  # in all of ILLHW, ILLNET and ILLCLIENT, and nothing else
+PCAN_ERROR_INITIALIZE = 0x4000000  # the channel is not open, whatever we think
+PCAN_FAULT = PCAN_ERROR_REGTEST | PCAN_ERROR_NODRIVER | PCAN_ILLEGAL_HANDLE | PCAN_ERROR_INITIALIZE
 
 
 def from_socketcan_error(can_id: int, data: bytes) -> str | None:
@@ -76,7 +83,12 @@ def from_socketcan_error(can_id: int, data: bytes) -> str | None:
 
 def from_pcan_status(code: int) -> str:
     """PCAN's status code. BUSHEAVY is error passive to older drivers and the
-    warning limit to newer ones, which added BUSPASSIVE; amber either way."""
+    warning limit to newer ones, which added BUSPASSIVE; amber either way.
+
+    A full or overrun queue is neither the bus's fault nor the adapter's, and
+    passes."""
+    if code & PCAN_FAULT:
+        return FAULT
     if code & PCAN_ERROR_BUSOFF:
         return BUS_OFF
     if code & PCAN_ERROR_BUSPASSIVE:
@@ -121,6 +133,10 @@ MEANING = {
     BUS_OFF: (
         "Bus off: the controller has stopped taking part in the bus altogether, "
         "and stays stopped until it is restarted."
+    ),
+    FAULT: (
+        "Adapter fault: the adapter is not working, so nothing is sent or received. "
+        "It may have been unplugged. Check it, then disconnect and connect again."
     ),
 }
 

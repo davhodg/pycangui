@@ -27,7 +27,7 @@ from dataclasses import dataclass
 import can
 from PySide6.QtCore import QObject, QTimer, Signal, Slot
 
-from pycangui.core import bus_error, bus_health, udp_reach, usb_adapters
+from pycangui.core import bus_error, bus_health, pcan_reads, udp_reach, usb_adapters
 from pycangui.core.cyclic_retry import CyclicRetry
 from pycangui.core.detect import (
     coerce_channel,
@@ -378,6 +378,8 @@ class BusManager(QObject):
         except Exception as exc:  # python-can raises a zoo of exception types
             self.error.emit(f"Connect failed: {exc}")
             return
+        if interface == "pcan":
+            pcan_reads.wait_when_empty(self.bus)
         if interface == "udp_multicast" and udp_reach.reach() == udp_reach.COMPUTER:
             try:
                 udp_reach.keep_to_this_computer(self.bus, self._dropped_from)
@@ -720,7 +722,8 @@ class BusManager(QObject):
         return bus_health.explain(self.health, self.interface)
 
     def _report_health(self) -> None:
-        """Say when the controller goes error passive or bus off, and back.
+        """Say when the controller goes error passive or bus off, or the adapter
+        itself fails, and when it is back.
 
         This is the difference between a quiet bus and a broken one. An
         adapter that has gone bus off -- the wrong bitrate, a shorted line, no
@@ -736,7 +739,13 @@ class BusManager(QObject):
             return
         serious = bus_health.SEVERITY[bus_health.PASSIVE]
         name = self.channel_name
-        if health == bus_health.BUS_OFF:
+        if health == bus_health.FAULT:
+            self.error.emit(
+                "the adapter is not working, so nothing is sent or received."
+                f"{self._adapter_says()} It may have been unplugged: check it, then "
+                "disconnect and connect again."
+            )
+        elif health == bus_health.BUS_OFF:
             # An error is said with the channel's name in front by Channels.
             self.error.emit(
                 "bus off. The controller has stopped taking part in the bus "
@@ -894,7 +903,20 @@ class BusManager(QObject):
         return (
             f"connected to {self.description} but nothing has been received in {seconds}. "
             "If the bus is not idle, check the bitrate, wiring or termination."
+            f"{self._adapter_says()}"
         )
+
+    def _adapter_says(self) -> str:
+        """What a PCAN says of itself, good or bad: an adapter that has stopped
+        working hears nothing, and otherwise looks the same as an idle bus."""
+        if self.interface != "pcan":
+            return ""
+        try:
+            code = int(self.bus.status())
+            said = "no fault" if code == 0 else self.bus.status_string() or "a fault"
+        except Exception as exc:  # a driver call, which can fail like any other
+            return f" The adapter's status could not be read: {exc}"
+        return f" The adapter reports {said} (status 0x{code:X})."
 
     def _update_load(self) -> None:
         now = time.monotonic()

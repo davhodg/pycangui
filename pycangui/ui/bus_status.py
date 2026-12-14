@@ -3,7 +3,7 @@
 """The status bar: a coloured indicator per channel, then everything else.
 
 Each channel's dot says how its controller is doing -- green taking part,
-amber counting errors, red bus off, grey not connected -- and clicking the
+amber counting errors, red bus off or a failed adapter, grey not connected -- and clicking the
 channel opens the way back from bus off and the message filter. Colour alone
 is not the message: the text says the state too whenever it is anything but
 normal.
@@ -40,6 +40,7 @@ COLOURS = {
     bus_health.WARNING: "#e69500",
     bus_health.PASSIVE: "#e69500",
     bus_health.BUS_OFF: "#d32f2f",
+    bus_health.FAULT: "#d32f2f",
 }
 
 #: How wide a channel's dot is, as a share of the height of its words.

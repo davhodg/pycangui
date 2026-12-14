@@ -108,6 +108,7 @@ a dot for where it stands:
 | Green | error active | Taking part in the bus normally. |
 | Amber | warning, error passive | Errors are being counted. The controller still works, but something is wrong -- usually the bitrate, the wiring or the termination. Error passive is the last step before bus off. |
 | Red | bus off | The controller has stopped taking part altogether, and hears nothing until it is restarted. |
+| Red | adapter fault | The adapter itself is not working, for example because it was unplugged. Check it, then disconnect and connect again. Only PCAN reports this. |
 
 The text beside the dot names the state whenever it is not green, and
 hovering over a channel says how the state is known -- because python-can has
@@ -118,8 +119,8 @@ arrive, but a controller that has gone bus off quietly looks exactly like an
 idle bus. On those adapters, a channel that falls silent after a burst of
 errors is worth suspecting.
 
-The [Event Log](event-log.md) says when a controller goes *error passive*, as a
-warning, or *bus off*, as an error, and when it is back.
+The [Event Log](event-log.md) says when a controller goes *error passive*
+as a warning, *bus off* or *adapter fault* as an error, and when it is back.
 
 **Recover from bus off** is on the menu that opens when you click a channel.
 It restarts the controller: PCAN, Vector and NI adapters through their own

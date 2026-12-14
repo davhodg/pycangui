@@ -24,6 +24,9 @@ since the last version, and comes out in the next one.
 ### Fixed
 
 - A cyclic message that cannot be sent, as with no other node on the bus, keeps trying and is warned of once, rather than stopping and being reported as a bug in pycangui.
+- PCAN: a bus in error, as when the other nodes go offline while a message is being sent, no longer takes a whole processor core, nor does an adapter that has been unplugged.
+- PCAN: the line saying that nothing has been received says what the adapter reports.
+- PCAN: the status dot goes red when the adapter itself has failed, as when it is unplugged, rather than staying green.
 - A second, empty box no longer appears beside a tick box when its cell is clicked, in the transmit list and the other lists.
 - Tick boxes: the tick grows with the text on Windows 11, boxes in lists are no longer cut off, and an unticked one in the dark is no longer blue on Windows 10 and Linux.
 - The icons on buttons, and the channels' status dots, grow with the text.

@@ -75,6 +75,14 @@ def test_socketcan_error_frames(can_id, data, expected):
         (0x00010, h.BUS_OFF),
         (0x00018, h.BUS_OFF),
         (0x00020, h.OK),  # receive queue empty is not a bus error
+        (0x00080, h.OK),  # nor is a full transmit queue
+        (0x00100, h.FAULT),
+        (0x00200, h.FAULT),
+        (0x01400, h.FAULT),
+        (0x01800, h.FAULT),
+        (0x01C00, h.FAULT),
+        (0x4000000, h.FAULT),
+        (0x4000010, h.FAULT),  # the adapter's own fault comes before the bus's
     ],
 )
 def test_pcan_status(code, expected):
@@ -136,6 +144,28 @@ def test_pcan_is_asked(bus, monkeypatch):
     monkeypatch.setattr(bus.bus, "status", lambda: ctypes.c_uint(0x10), raising=False)
     bus._update_load()
     assert bus.health == h.BUS_OFF
+
+
+def test_a_pcan_that_fails_is_an_error_once_and_comes_back(bus, monkeypatch):
+    bus.interface = "pcan"
+    code = [0x1400]
+    said = []
+    bus.error.connect(lambda _text: said.append("error"))
+    bus.note.connect(lambda _text: said.append("note"))
+    monkeypatch.setattr(bus.bus, "status", lambda: code[0], raising=False)
+    monkeypatch.setattr(bus.bus, "status_string", lambda: None, raising=False)
+    bus._update_load()
+    bus._update_load()
+    assert bus.health == h.FAULT
+    assert said == ["error"]
+    code[0] = 0
+    bus._update_load()
+    assert bus.health == h.OK
+    assert said == ["error", "note"]
+
+
+def test_every_state_has_a_colour_and_an_explanation():
+    assert set(COLOURS) == set(h.SEVERITY) == set(h.MEANING)
 
 
 def test_a_failing_status_query_is_not_a_crash(bus, monkeypatch):
