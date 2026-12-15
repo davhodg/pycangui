@@ -80,6 +80,8 @@ class TraceModel(QAbstractTableModel):
             return f.channel
         if role == ROLE_SEARCH:
             return _searchable(f)
+        if role == Qt.ToolTipRole and f.error:
+            return error_tip(f)
         if f.checked and index.column() == CHECK_COLUMN:
             if role == Qt.BackgroundRole:
                 return check_colour(f)
@@ -95,7 +97,7 @@ class TraceModel(QAbstractTableModel):
             case 2:
                 return "Rx" if f.rx else "Tx"
             case 3:
-                return f"{f.can_id:08X}" if f.extended else f"{f.can_id:03X}"
+                return ident(f)
             case 4:
                 return f.kind
             case 5:
@@ -129,8 +131,29 @@ class TraceModel(QAbstractTableModel):
         return self._rows[row]
 
 
+def ident(f: Frame) -> str:
+    """The identifier as shown, which an error frame has none of.
+
+    On the wire an error frame is six bits that break off whatever frame was
+    being sent: no identifier, no data. What python-can hands on in their place
+    is the adapter's report of the error, laid out its own way, so a number in
+    this column would read as a node that is not there. It is in the tooltip.
+    """
+    if f.error:
+        return ""
+    return f"{f.can_id:08X}" if f.extended else f"{f.can_id:03X}"
+
+
+def error_tip(f: Frame) -> str:
+    raw = f"{f.can_id:08X}" if f.extended else f"{f.can_id:03X}"
+    data = f.data.hex(" ").upper() or "none"
+    return (
+        "An error frame has no identifier on the bus.\n"
+        f"The adapter reported it as identifier {raw}, data {data}."
+    )
+
+
 def _searchable(f: Frame) -> str:
     """What the filter box matches against: id, name, channel and data."""
-    ident = f"{f.can_id:08X}" if f.extended else f"{f.can_id:03X}"
-    text = f"{ident} {f.kind} {f.channel} {f.data.hex(' ')} {'rx' if f.rx else 'tx'}"
+    text = f"{ident(f)} {f.kind} {f.channel} {f.data.hex(' ')} {'rx' if f.rx else 'tx'}"
     return f"{text} {f.fault}".lower() if f.fault else text.lower()

@@ -45,9 +45,11 @@ class Driver:
 
     def Read(self, _channel):
         self.reads += 1
-        code, can_id = self.queued.popleft() if self.queued else (self.idle, 0)
+        code, can_id, *kind = self.queued.popleft() if self.queued else (self.idle, 0)
         msg = basic.TPCANMsg()
         msg.ID, msg.LEN = can_id, 0
+        if kind:
+            msg.MSGTYPE = kind[0]
         return code, msg, basic.TPCANTimestamp()
 
 
@@ -103,6 +105,20 @@ def test_a_frame_behind_the_state_of_the_bus_is_received(connected):
         got += manager._collector.drain()
         time.sleep(0.01)
     assert [f.can_id for f in got] == [0x123, 0x124]
+
+
+def test_the_adapter_s_status_message_is_not_a_frame(connected):
+    """Identifier 1, the status in four bytes: not a node on the bus."""
+    manager, driver = connected
+    status = basic.PCAN_MESSAGE_STATUS.value
+    driver.queued.extend([(0, 1, status), (0, 1, status), (0, 0x123), (0, 1, status)])
+    deadline, got = time.monotonic() + 2, []
+    while time.monotonic() < deadline and (driver.queued or not got):
+        got += manager._collector.drain()
+        time.sleep(0.01)
+    time.sleep(0.1)  # time for the last status message to arrive, if it were going to
+    got += manager._collector.drain()
+    assert [f.can_id for f in got] == [0x123]
 
 
 def test_another_failure_is_still_reported(connected):

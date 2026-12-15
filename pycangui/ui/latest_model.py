@@ -36,7 +36,7 @@ from PySide6.QtGui import QFont
 
 from pycangui.core.bus import Frame
 from pycangui.ui import text_colours
-from pycangui.ui.trace_model import RIGHT, WRONG, check_colour
+from pycangui.ui.trace_model import RIGHT, WRONG, check_colour, error_tip, ident
 
 #: The last five are the timing statistics, hidden until somebody asks for
 #: them: they answer a different question from Rate and Period (see TIPS),
@@ -207,7 +207,10 @@ class LatestModel(QAbstractTableModel):
     def __init__(self) -> None:
         super().__init__()
         self._rows: list[_Row] = []
-        self._index: dict[tuple[str, int, bool], int] = {}  # key -> row number
+        #: key -> row number. Error frames are kept apart: the adapter's
+        #: number for one is not an identifier, and would otherwise share a
+        #: row with a real frame that has the same.
+        self._index: dict[tuple[str, int, bool, bool], int] = {}
 
     # --- required overrides --------------------------------------------------
     def rowCount(self, parent: QModelIndex = QModelIndex()) -> int:
@@ -231,7 +234,7 @@ class LatestModel(QAbstractTableModel):
         if role == Qt.DisplayRole:
             match col:
                 case 0:
-                    return f"{f.can_id:08X}" if f.extended else f"{f.can_id:03X}"
+                    return ident(f)
                 case 1:
                     return f.kind
                 case 2:
@@ -267,6 +270,8 @@ class LatestModel(QAbstractTableModel):
                     return _checked_text(row)
         elif role == Qt.BackgroundRole and col == CHECK_COLUMN:
             return check_colour(f)
+        elif role == Qt.ToolTipRole and f.error:
+            return error_tip(f)
         elif role == Qt.ToolTipRole and col == CHECK_COLUMN and f.checked:
             return f.fault or RIGHT
         elif role == Qt.ForegroundRole and col == 5 and row.prev_data != f.data and row.count > 1:
@@ -282,7 +287,7 @@ class LatestModel(QAbstractTableModel):
         elif role == Qt.UserRole:  # raw value for sorting
             match col:
                 case 0:
-                    return f.can_id
+                    return -1 if f.error else f.can_id
                 case 4:
                     return f.dlc
                 case 6:
@@ -315,7 +320,7 @@ class LatestModel(QAbstractTableModel):
         touched: set[int] = set()
         measured = False  # a row with no figure yet, which may redraw its rate
         for f in frames:
-            key = (f.channel, f.can_id, f.extended)
+            key = (f.channel, f.can_id, f.extended, f.error)
             r = self._index.get(key)
             if r is None:
                 self._index[key] = len(self._rows)
@@ -423,6 +428,5 @@ def _period_text(seconds: float) -> str:
 def _searchable(f: Frame) -> str:
     """What the filter box matches against: id, name, channel and data, and
     what a check found wrong with it."""
-    ident = f"{f.can_id:08X}" if f.extended else f"{f.can_id:03X}"
-    text = f"{ident} {f.kind} {f.channel} {f.data.hex(' ')} {'rx' if f.rx else 'tx'}"
+    text = f"{ident(f)} {f.kind} {f.channel} {f.data.hex(' ')} {'rx' if f.rx else 'tx'}"
     return f"{text} {f.fault}".lower() if f.fault else text.lower()

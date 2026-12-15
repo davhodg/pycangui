@@ -12,6 +12,11 @@ unplugged, where every read fails.
 
 Nothing is lost by leaving the bus's state out of it: that is read from the
 adapter on its own (``core.bus_health``).
+
+For the same reason the adapter's status messages are passed over. PCAN puts
+one in the queue when the bus's state changes, with identifier 1 and the status
+in the first four bytes, and python-can, which does not look for them, would
+hand it on as a frame from a node with identifier 0x001 that is not there.
 """
 
 from __future__ import annotations
@@ -22,6 +27,7 @@ from pycangui.core import bus_health
 
 QUEUE_EMPTY = 0x00020  # PCAN_ERROR_QRCVEMPTY
 ILLDATA = 0x20000  # a frame that was no good: the next is there to be read
+STATUS_MESSAGE = 0x80  # PCAN_MESSAGE_STATUS, in a message's MSGTYPE
 #: The pause before a read that follows two failures in a row, in seconds.
 FAILING_WAIT_S = 0.01
 BUS_STATE = (
@@ -45,6 +51,10 @@ def _only_state(code: int) -> bool:
     return bool(code & BUS_STATE) and not code & ~(BUS_STATE | QUEUE_EMPTY)
 
 
+def _is_status(answer) -> bool:
+    return len(answer) > 1 and bool(getattr(answer[1], "MSGTYPE", 0) & STATUS_MESSAGE)
+
+
 def _told_empty(real):
     failures = 0
 
@@ -53,6 +63,8 @@ def _told_empty(real):
         if failures > 1:
             time.sleep(FAILING_WAIT_S)
         answer = real(channel)
+        while answer[0] == 0 and _is_status(answer):
+            answer = real(channel)  # the adapter's, not the bus's: the next, if any
         if _only_state(answer[0]) and not answer[0] & QUEUE_EMPTY:
             answer = real(channel)  # the state on its own: a frame may be behind it
         if _only_state(answer[0]):

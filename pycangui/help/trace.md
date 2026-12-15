@@ -134,6 +134,10 @@ by these same columns. The **type** of error is in the Kind column where the
 adapter reports it -- *Bus error: no acknowledge*, *bit*, *stuff*, *form*,
 *CRC* or *other*: PCAN, socketcan, candleLight through `gs_usb`, CANsub and
 IXXAT's CAN FD adapters. Elsewhere it is only *Bus error*. IXXAT's other
-adapters put no error frames here; their errors go to the Event Log. What
+adapters put no error frames here; their errors go to the Event Log.
+An error frame has no identifier on the bus, so its ID column is empty;
+hovering over the row shows the identifier and data the adapter reported it
+with. In *Latest per ID* error frames have rows of their own, apart from
+any real frame that the adapter's number for them would match. What
 the [Event Log](event-log.md) adds is the controller's own state, which is
 not a frame and so cannot be a row.

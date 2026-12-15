@@ -209,6 +209,13 @@ follows the file extension, and each frame is tagged with the channel it
 arrived on. A recording is not tied to the channel you have selected, so
 switching channel, or a channel dropping, leaves it running.
 
+Error frames are recorded as each format allows, which is not the same in
+all of them. `.blf`, `.csv` and `.db` keep what the adapter reported, from
+which the type of error can be worked out again. `.asc` marks that there was
+one, and no more. `.log` (candump) records every error frame the same way, so
+its type is lost. `.trc` leaves them out altogether. To keep bus errors,
+record to `.blf`.
+
 **Disconnect** on the last connected channel while recording asks first, since
 it sits beside Record and is easily pressed for it. *Disconnect and stop
 recording* ends the file; *Disconnect, keep recording* leaves it running, and
