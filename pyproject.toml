@@ -47,44 +47,46 @@ classifiers = [
     "Topic :: Software Development :: Embedded Systems",
     "Topic :: System :: Hardware",
 ]
+# The lowest versions are the ones CI last passed with, raised at each
+# release: CI installs the newest, so nothing older is tested. The adapters'
+# own packages (canalystii to nixnet) are left where they are, as they rarely
+# change and some have no newer release.
 dependencies = [
     # Essentials, not the full PySide6: the "addons" wheel is the rest of Qt
     # (3D, Charts, Multimedia, WebEngine), which pycangui never imports, and
-    # the GPL-only modules live there too. 6.8 for choosing light or dark
-    # (QStyleHints.setColorScheme). On 3.15, 6.12.1: with 6.12.0 loaded,
+    # the GPL-only modules live there too. 6.12.1 everywhere: it is what CI
+    # tests, and on 3.15 6.12.0 broke adapter detection -- with it loaded,
     # concurrent.futures.ThreadPoolExecutor read as an attribute is the lazy
     # import's placeholder, and python-can found no adapters (PYSIDE-3471).
-    "PySide6-Essentials>=6.8",
-    "PySide6-Essentials>=6.12.1; python_version >= '3.15'",
-    "pyqtgraph>=0.13",
+    "PySide6-Essentials>=6.12.1",
+    "pyqtgraph>=0.14.0",
     # Two optional extras of python-can, so without them these adapters
     # silently fail. [serial] pulls in pyserial, which the slcan and serial
     # backends need -- CANable, Lawicel and the other low-cost USB adapters.
     # [pywin32], on Windows only, is how the usb2can backend finds 8devices
     # USB2CAN adapters (through COM).
-    # 4.6 for python-can-cansub, below.
-    "python-can[serial,pywin32]>=4.6",
+    "python-can[serial,pywin32]>=4.6.1",
     # The CSS Electronics CANsub, a python-can plugin: its interface is
     # registered by the package, so installing it is all pycangui needs. MIT,
     # about 1.8 MB with what it pulls in -- zeroconf (LGPL-2.1+), which finds
     # a CANsub on the network by mDNS, and requests and wsproto, which talk to it.
     "python-can-cansub>=2026.9.28",
-    "canopen>=2.3",
-    "cantools>=39",
-    "numpy>=1.26",
-    "udsoncan>=1.23",
-    "can-isotp>=2.0",
+    "canopen>=2.4.1",
+    "cantools>=46.0.0",
+    "numpy>=2.5.5",
+    "udsoncan>=1.26.1",
+    "can-isotp>=2.0.7",
     # The community fork of can-j1939, which has had no release since 2022.
     # Same import name (j1939); python-can is its only dependency.
     "python-can-j1939>=0.1.2",
     # Intel HEX, Motorola S-record and raw binary, for UDS transfers. MIT, by
     # the author of cantools, which is already here.
-    "bincopy>=20.0",
+    "bincopy>=20.1.1",
     # python-can's udp_multicast bus packs frames with it, and python-can asks
     # for it everywhere but Windows -- where the bus then will not start.
     # Apache-2.0, 76 KB, nothing of its own. The bus is how pycangui shares
     # frames with other python-can programs on the same machine.
-    "msgpack>=1.0; sys_platform == 'win32'",
+    "msgpack>=1.2.4; sys_platform == 'win32'",
     # Adapters python-can drives through a package of its own, named here
     # rather than as python-can's extras so that the launchers' check
     # (build/check_deps.py) sees each one. All MIT or BSD and a few kilobytes,
@@ -137,7 +139,7 @@ Changelog = "https://github.com/davhodg/pycangui/blob/master/pycangui/help/chang
 # On 3.15, numexpr, lz4 and zstd (asammdf's too) still have no downloads, and
 # are built where a C compiler is installed.
 all = [
-    "asammdf>=8.8.33",
+    "asammdf>=8.8.35",
     "isal>=1.9.1; platform_machine == 'x86_64' or platform_machine == 'AMD64'",
 ]
 # Pinned ruff: a new one must not break the build. all is pulled in so that

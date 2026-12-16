@@ -20,6 +20,7 @@ since the last version, and comes out in the next one.
 
 - Event Log: a controller going error passive is a warning, and bus off an error.
 - *Record* is in the File menu too, and reached with Tab.
+- The lowest versions of the libraries pycangui needs are the ones it is tested with, among them PySide6 6.12.1, numpy 2.5 and cantools 46.
 
 ### Fixed
 
