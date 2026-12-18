@@ -26,7 +26,7 @@ that kind does the same.
 
 **What is on screen stays usable by everybody.** No font or size in pixels written into a pane,
 colour never the only signal, and every new control reachable by keyboard and named.
-[ACCESSIBILITY.md](ACCESSIBILITY.md) has the detail, and what has and has not been checked.
+[ACCESSIBILITY.md](ACCESSIBILITY.md) has the detail.
 
 **Dependencies stay few, and never GPL-only.** pycangui is Apache-2.0, and the Windows installer
 bundles what it depends on, so a GPL-only package cannot be used. LGPL is fine as a separate,
