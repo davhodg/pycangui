@@ -18,21 +18,15 @@ is aimed for, not a claim of conformance to a standard.
 - **The command line.** `--help` says what each option does, and a failure says why and exits
   with a code that is not zero.
 
-## Where it stands
-
-Automated tests check the names of controls, the Tab order, the contrast of coloured text, and
-that panes and dialogs fit at 200 % text. High contrast has been tried on Windows 11.
-
-**Not yet tried by a person:** any screen reader, the whole program by keyboard alone, 200 % text
-or scaling on a real screen, and any of this on Linux or macOS.
-
-Known limitations:
+## Known limitations
 
 - What the **plot** shows is not described to a screen reader.
 - A plot's curves are told apart by colour alone until *View > Shapes on the curves* is turned on.
-- At 200 % text on a 1280 pixel wide screen, *Connect* and what follows it are behind the arrow at
-  the end of the toolbar. Tab reaches the arrow, and Space opens it.
-- The icons in menus do not grow with the text.
+- At the largest text sizes, the toolbar may not fit on one row. A small button then appears at its
+  right-hand end: three dots on Windows 11, an arrow in other styles. Click it, or reach it with Tab
+  and press Space, and the rest of the toolbar opens on a second row.
+- With the system's text size turned up, the icons in menus stay their usual size beside the larger
+  words. Display scaling enlarges both.
 - At 150 % text and above, the highlight on a selected cell with both a tick box and text covers
   the edge of the box.
 
