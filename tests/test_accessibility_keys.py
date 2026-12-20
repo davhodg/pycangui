@@ -94,6 +94,43 @@ def test_a_dialog_has_the_keys_once_it_has_the_focus(app):
     dialog.close()
 
 
+@pytest.mark.parametrize(
+    ("key", "modifier", "opens"),
+    [
+        (Qt.Key_Down, Qt.AltModifier, True),
+        (Qt.Key_Up, Qt.AltModifier, True),
+        (Qt.Key_F4, Qt.NoModifier, True),
+        (Qt.Key_F4, Qt.AltModifier, False),
+        (Qt.Key_Down, Qt.NoModifier, False),
+    ],
+)
+def test_the_keys_open_what_is_under_a_split_buttons_arrow(app, monkeypatch, key, modifier, opens):
+    from pycangui.ui.buttons import SplitButton
+
+    pressed, shown = [], []
+    button = SplitButton("Do", "", lambda: pressed.append(1))
+    monkeypatch.setattr(button, "showMenu", lambda: shown.append(1))
+    QTest.keyClick(button, key, modifier)
+    assert shown == ([1] if opens else []) and not pressed
+    QTest.keyClick(button, Qt.Key_Space)
+    assert pressed == [1]
+
+
+def test_the_replay_buttons_arrow_opens_from_the_keyboard(app, tmp_path, monkeypatch):
+    from pycangui.ui.buttons import MenuToolButton
+    from pycangui.ui.main_window import MainWindow
+
+    shown = []
+    monkeypatch.setattr(MenuToolButton, "showMenu", lambda self: shown.append(self))
+    monkeypatch.setenv("PYCANGUI_HOME", str(tmp_path))
+    QSettings().clear()
+    window = MainWindow()
+    button = window.replay.button
+    QTest.keyClick(button, Qt.Key_F4)
+    assert shown == [button]
+    window.close()
+
+
 def test_an_open_menu_explains_the_entry_picked_out(app):
     menu = QMenu()
     explain.in_menu(menu)

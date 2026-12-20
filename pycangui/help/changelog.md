@@ -38,6 +38,7 @@ since the last version, and comes out in the next one.
 - Accessibility: every control in pycangui's own panes and dialogs, and in custom panes, has a name a screen reader can say.
 - What a colour says is said by the text too: a changed value is in bold italics, and a failed check, an unreadable parameter and a message not in use say so in words.
 - Tab leaves a table and the Console, where the keyboard could not get out before; the arrow keys move between a table's cells.
+- **Alt+Down** or **F4** opens what is under the arrow beside a button such as *Unlock* or *Replay*, which only the mouse could open.
 - Dialogs open tall enough for their contents, with the keyboard on the first thing in them, and Tab takes the buttons in the order shown.
 - Custom panes: the tick in a changed tick box can be seen.
 - Changing the theme while pycangui is running changes the whole window, rather than leaving parts of it in the old colours.

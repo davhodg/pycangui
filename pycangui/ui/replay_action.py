@@ -25,6 +25,7 @@ from pycangui.core.channels import Channels
 from pycangui.core.context import Context
 from pycangui.core.logging import READ_FILTER, Player
 from pycangui.ui import explain, folders, icons, messages
+from pycangui.ui.buttons import MenuToolButton
 from pycangui.ui.confirm import Confirmations, is_real
 
 SPEEDS = (0.1, 0.5, 1.0, 2.0, 5.0, 20.0)
@@ -84,7 +85,7 @@ class ReplayAction(QObject):
         self.loop_action.setCheckable(True)
         self.loop_action.setChecked(bool(ctx.settings.get("replay.loop", False)))
 
-        self.button = QToolButton(toolbar)
+        self.button = MenuToolButton(toolbar)
         self.button.setDefaultAction(self.action)
         self.button.setMenu(self.menu)
         self.button.setPopupMode(QToolButton.MenuButtonPopup)
