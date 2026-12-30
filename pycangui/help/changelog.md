@@ -38,6 +38,7 @@ since the last version, and comes out in the next one.
 - What a colour says is said by the text too: a changed value is in bold italics, and a failed check, an unreadable parameter and a message not in use say so in words.
 - Coloured text can be read in both the light and the dark theme, and changing the theme while pycangui is running changes the whole window.
 - A second, empty box no longer appears beside a tick box when its cell is clicked, and the tick in a changed box in a custom pane can be seen.
+- The package that finds 8devices USB2CAN adapters is installed with python-can 4.7.0 too, which stopped bringing it.
 - A curve plotted after another was taken off could be in the same colour as one still there.
 - `--help` and a mistake on the command line are answered without a screen, and a `--run` quit at the notice no longer exits with 0.
 

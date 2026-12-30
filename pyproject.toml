@@ -60,12 +60,14 @@ dependencies = [
     # import's placeholder, and python-can found no adapters (PYSIDE-3471).
     "PySide6-Essentials>=6.12.1",
     "pyqtgraph>=0.14.0",
-    # Two optional extras of python-can, so without them these adapters
-    # silently fail. [serial] pulls in pyserial, which the slcan and serial
-    # backends need -- CANable, Lawicel and the other low-cost USB adapters.
-    # [pywin32], on Windows only, is how the usb2can backend finds 8devices
-    # USB2CAN adapters (through COM).
-    "python-can[serial,pywin32]>=4.6.1",
+    # An optional extra of python-can, so without it these adapters silently
+    # fail: [serial] pulls in pyserial, which the slcan and serial backends
+    # need -- CANable, Lawicel and the other low-cost USB adapters.
+    "python-can[serial]>=4.6.1",
+    # How python-can's usb2can backend finds 8devices USB2CAN adapters (through
+    # COM), on Windows only. Named here, as python-can 4.7.0 renamed the extra
+    # that brought it, and pip only warns of an extra it does not know.
+    "pywin32>=305; sys_platform == 'win32'",
     # The CSS Electronics CANsub, a python-can plugin: its interface is
     # registered by the package, so installing it is all pycangui needs. MIT,
     # about 1.8 MB with what it pulls in -- zeroconf (LGPL-2.1+), which finds
