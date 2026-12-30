@@ -9,10 +9,12 @@ since the last version, and comes out in the next one.
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-30
+
 ### Added
 
 - **Ctrl+F1** shows the tooltip of whatever has the keyboard focus, in any window and in an open menu; **Ctrl+Shift+F1** explains the greyed controls near it.
-- Warnings, errors, and the results of transfers and UDS requests are announced to a screen reader.
+- Screen readers: every control has a name, and warnings, errors, and the results of transfers and UDS requests are announced.
 - Signals and Plot: *Shapes on the curves*, under *View*, tells curves apart by more than their colour.
 - CAN Trace: the type of a bus error (no acknowledge, bit, stuff, form, CRC), on adapters that report it.
 
@@ -25,30 +27,19 @@ since the last version, and comes out in the next one.
 ### Fixed
 
 - A cyclic message that cannot be sent, as with no other node on the bus, keeps trying and is warned of once, rather than stopping and being reported as a bug in pycangui.
-- PCAN: a bus in error, as when the other nodes go offline while a message is being sent, no longer takes a whole processor core, nor does an adapter that has been unplugged.
-- PCAN: the line saying that nothing has been received says what the adapter reports.
-- PCAN: the status dot goes red when the adapter itself has failed, as when it is unplugged, rather than staying green.
+- PCAN: a bus in error, or an adapter that has been unplugged, no longer takes a whole processor core.
+- PCAN: the status dot goes red when the adapter itself has failed, and the line saying that nothing has been received says what the adapter reports.
 - PCAN: the adapter's status messages are no longer shown as frames with identifier 0x001.
-- CAN Trace: an error frame shows no identifier, as it has none on the bus; the number the adapter gave it is in the tooltip, and in *Latest per ID* it no longer shares a row with a real frame of that number.
-- A second, empty box no longer appears beside a tick box when its cell is clicked, in the transmit list and the other lists.
-- Tick boxes: the tick grows with the text on Windows 11, boxes in lists are no longer cut off, and an unticked one in the dark is no longer blue on Windows 10 and Linux.
-- The icons on buttons, and the channels' status dots, grow with the text.
-- Signals and Plot: the bottom of the time axis's label is no longer cut off.
-- Text cut off at large sizes: the trace's filter box, the UDS padding box, active faults, and the preview of a counter or checksum.
-- Accessibility: every control in pycangui's own panes and dialogs, and in custom panes, has a name a screen reader can say.
-- What a colour says is said by the text too: a changed value is in bold italics, and a failed check, an unreadable parameter and a message not in use say so in words.
-- Tab leaves a table and the Console, where the keyboard could not get out before; the arrow keys move between a table's cells.
+- CAN Trace: an error frame shows no identifier, as it has none on the bus; the number the adapter gave it is in the tooltip.
+- Keyboard: Tab leaves a table and the Console, reaches the whole toolbar at large text, and follows the order shown in dialogs; where it is can always be seen.
 - **Alt+Down** or **F4** opens what is under the arrow beside a button such as *Unlock* or *Replay*, which only the mouse could open.
-- Dialogs open tall enough for their contents, with the keyboard on the first thing in them, and Tab takes the buttons in the order shown.
-- Custom panes: the tick in a changed tick box can be seen.
-- Changing the theme while pycangui is running changes the whole window, rather than leaving parts of it in the old colours.
-- Red, amber, green, grey and purple text has a shade for the light theme and one for the dark, so it can be read on both, as has the dot of a filtered channel.
-- The buttons of CANopen and of Signals and Plot go on to another line when there is no room, so every pane fits a 1280 pixel screen at 200 % text.
-- *Connect* and the rest of the toolbar are reached with the keyboard when large text has pushed them behind its arrow.
-- Where the keyboard is can be seen in an empty list, the Event Log and a row of tabs, and Tab no longer stops on nothing at the edge of a pane.
+- Large text: icons, ticks and status dots grow with it, text is no longer cut off, and every pane fits a 1280 pixel screen at 200 %.
+- Dialogs open tall enough for their contents, and the largest scroll when taller than the screen.
+- What a colour says is said by the text too: a changed value is in bold italics, and a failed check, an unreadable parameter and a message not in use say so in words.
+- Coloured text can be read in both the light and the dark theme, and changing the theme while pycangui is running changes the whole window.
+- A second, empty box no longer appears beside a tick box when its cell is clicked, and the tick in a changed box in a custom pane can be seen.
 - A curve plotted after another was taken off could be in the same colour as one still there.
 - `--help` and a mistake on the command line are answered without a screen, and a `--run` quit at the notice no longer exits with 0.
-- The *Counter and checksum* and *CANopen settings* dialogs scroll when taller than the screen, with their buttons in sight.
 
 ## [0.8.0] - 2026-12-07
 
@@ -524,7 +515,8 @@ The first release, on PyPI (`pip install pycangui`) and as a Windows installer.
 - **Simulated nodes** on a virtual bus or a real adapter, and gateways between channels.
 - **Workspaces**, one per product, exported and imported as one zip.
 
-[Unreleased]: https://github.com/davhodg/pycangui/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/davhodg/pycangui/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/davhodg/pycangui/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/davhodg/pycangui/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/davhodg/pycangui/compare/v0.6.2...v0.7.0
 [0.6.2]: https://github.com/davhodg/pycangui/compare/v0.6.1...v0.6.2
