@@ -14,6 +14,8 @@ so a menu listens for them on its own.
 
 from __future__ import annotations
 
+import sys
+
 from PySide6.QtCore import QEvent, QObject, QPoint, QRect, Qt
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
@@ -94,12 +96,40 @@ def greyed(widget: QWidget | None) -> tuple[str, QWidget | None]:
     return "", None
 
 
+class _KeyLetGo(QObject):
+    """Keeps a tooltip up when the key that asked for it is let go.
+
+    On macOS Qt takes a tooltip away at any key but a modifier, pressed or let
+    go, so it would last as long as F1 is held down.
+    """
+
+    def eventFilter(self, _watched: QObject, event: QEvent) -> bool:
+        let_go = event.type() == QEvent.KeyRelease and event.key() == Qt.Key_F1
+        if let_go or not QToolTip.isVisible():
+            QApplication.instance().removeEventFilter(self)
+        return let_go
+
+
+_key_let_go: _KeyLetGo | None = None
+
+
+def _outlast_the_key() -> None:
+    global _key_let_go
+    if _key_let_go is None:
+        _key_let_go = _KeyLetGo()
+    # Installed again each time: the last one in is asked first, and has to be
+    # asked before the tooltip, which puts its own in as it is made.
+    QApplication.instance().installEventFilter(_key_let_go)
+
+
 def _show(text: str, over: QWidget, area: QRect) -> None:
     if not text or (QToolTip.isVisible() and QToolTip.text() == text):
         QToolTip.hideText()
         return
     below = over.mapToGlobal(QPoint(area.left(), area.bottom()))
     QToolTip.showText(below, text, over, QRect(), SHOWN_MS)
+    if sys.platform == "darwin":
+        _outlast_the_key()
 
 
 def explain() -> str:

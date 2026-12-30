@@ -143,7 +143,7 @@ def test_an_open_menu_explains_the_entry_picked_out(app):
     assert not QToolTip.isVisible()
     menu.setActiveAction(entry)
     QTest.keyClick(menu, Qt.Key_F1, Qt.ControlModifier)
-    assert QToolTip.text() == "Reads it." and menu.isVisible()
+    assert QToolTip.isVisible() and QToolTip.text() == "Reads it." and menu.isVisible()
     menu.close()
 
 
