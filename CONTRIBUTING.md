@@ -102,9 +102,9 @@ Python on Linux, since bugs that only appear on the oldest are real but rarely p
 For a release -- push a `v*` tag, or start the workflow by hand from the Actions tab -- it also
 tests the other supported Pythons on Windows, Windows Server 2022 as the closest to Windows 10,
 Linux on ARM, and macOS on Apple silicon and Intel (`.github/workflows/macos.yml`, which a pull
-request runs too). The installer is built, and anything published, only once all of them have
-passed. `.github/workflows/windows-arm.yml` tries Windows on ARM for each release tag and by hand,
-on its own so that it does not hold a release up.
+request runs too), the last three on Python 3.14 and 3.15. The installer is built, and anything
+published, only once all of them have passed. `.github/workflows/windows-arm.yml` tries Windows on
+ARM for each release tag and by hand, on its own so that it does not hold a release up.
 
 ## Building the Windows installer
 

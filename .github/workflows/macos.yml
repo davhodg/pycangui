@@ -12,22 +12,14 @@ name: macOS
 # platform) and the Linux packages Qt needs there.
 on:
   workflow_call:
-    inputs:
-      python:
-        type: string
-        default: "3.14"
   workflow_dispatch:
-    inputs:
-      python:
-        description: Python version
-        default: "3.14"
 
 permissions:
   contents: read
 
 jobs:
   test:
-    name: Test on ${{ matrix.os }}, Python ${{ inputs.python || '3.14' }}
+    name: Test on ${{ matrix.os }}, Python ${{ matrix.python }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -35,12 +27,15 @@ jobs:
         # Apple silicon, which is what macos-latest is and most Macs now are,
         # and Intel alongside it for the machines still in use.
         os: [macos-latest, macos-15-intel]
+        # The installer's Python, and the newest, so that moving to it holds no
+        # surprises.
+        python: ["3.14", "3.15"]
     steps:
       - uses: actions/checkout@v7
 
       - uses: actions/setup-python@v7
         with:
-          python-version: ${{ inputs.python || '3.14' }}
+          python-version: ${{ matrix.python }}
           cache: pip
 
       - name: Install
