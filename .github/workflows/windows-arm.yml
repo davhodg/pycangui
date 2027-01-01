@@ -5,7 +5,7 @@ name: Windows on ARM
 # now and then hands a test a wrapper left over from a deleted Qt object, at
 # the same address as the new one (a QLocalSocket where a menu action should
 # be). A release is not held up for it, and its run, red or green, stays out of
-# the release's. Run for every release tag and by hand:
+# the release's. Run for every release tag, every pull request and by hand:
 #
 #   gh workflow run windows-arm.yml
 #
@@ -14,6 +14,7 @@ name: Windows on ARM
 on:
   push:
     tags: ["v*"]
+  pull_request:
   workflow_dispatch:
 
 concurrency:
@@ -25,7 +26,7 @@ permissions:
 
 jobs:
   test:
-    name: Test on windows-11-arm, Python ${{ matrix.python }}
+    name: Test on Windows ARM, Python ${{ matrix.python }}
     runs-on: windows-11-arm
     strategy:
       fail-fast: false

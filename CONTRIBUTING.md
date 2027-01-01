@@ -99,12 +99,16 @@ pycangui, and these pages are where to look up exactly what an object offers.
 tested where it is done before it reaches master: Python 3.14 on Windows, and every supported
 Python on Linux, since bugs that only appear on the oldest are real but rarely platform specific.
 
-For a release -- push a `v*` tag, or start the workflow by hand from the Actions tab -- it also
-tests the other supported Pythons on Windows, Windows Server 2022 as the closest to Windows 10,
-Linux on ARM, and macOS on Apple silicon and Intel (`.github/workflows/macos.yml`, which a pull
-request runs too), the last three on Python 3.14 and 3.15. The installer is built, and anything
-published, only once all of them have passed. `.github/workflows/windows-arm.yml` tries Windows on
-ARM for each release tag and by hand, on its own so that it does not hold a release up.
+`.github/workflows/platforms.yml` tests the rest of the supported systems: the other Pythons on
+Windows, and Windows Server 2022 as the closest to Windows 10, macOS on Apple silicon and Intel, and
+Linux on ARM, the last three on Python 3.14 and 3.15. It runs for a release tag, a run by hand and a
+pull request, or on its own with `gh workflow run platforms.yml`.
+`.github/workflows/windows-arm.yml` does the same for Windows on ARM, which is not a supported
+system, as a workflow of its own; nothing waits for that one.
+
+The installer is built, and the package published, only for a release -- push a `v*` tag, or start
+the workflow by hand from the Actions tab -- and only once everything in `ci.yml` and
+`platforms.yml` has passed.
 
 ## Building the Windows installer
 

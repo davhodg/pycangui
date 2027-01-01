@@ -2,8 +2,8 @@ name: CI
 
 on:
   # Every branch: work is tested where it is done, before it reaches master.
-  # Only the tests run for a branch; macOS is for pull requests too, and the
-  # installer and publishing for tags and runs by hand.
+  # Only the tests run for a branch; the other systems, the installer and
+  # publishing have conditions of their own below.
   push:
     branches: ["**"]
     tags: ["v*"]
@@ -25,8 +25,7 @@ jobs:
   # are real -- 3.12 and 3.13 evaluate annotations eagerly, which broke the
   # hook stubs while 3.14 hid it -- but they are rarely platform specific. The
   # other Windows versions, Linux on ARM and macOS run before a release
-  # (release-platforms and macos below), and nothing is published until they
-  # have passed.
+  # (platforms below), and nothing is published until they have passed.
   test:
     name: Test on ${{ matrix.os }}, Python ${{ matrix.python }}
     runs-on: ${{ matrix.os }}
@@ -77,80 +76,17 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: python -m pycangui --selftest
 
-  # macOS, from its own workflow: where something may be published -- a
-  # release tag, or a run by hand, which is the check before tagging -- and
-  # for a pull request, whose author most likely cannot try a Mac before
-  # it is merged.
-  macos:
-    name: macOS
+  # The rest of the supported systems, from their own workflow (Windows on ARM
+  # has one that runs apart, windows-arm.yml): where something may be published
+  # -- a release tag, or a run by hand, which is the check before tagging -- and
+  # for a pull request, whose author most likely cannot try those machines before
+  # it is merged. The installer and publishing wait for it.
+  platforms:
+    name: More platforms
     if: >-
       startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
       || github.event_name == 'pull_request'
-    uses: ./.github/workflows/macos.yml
-
-  # More platforms, for releases and runs by hand only, so that an ordinary
-  # push does not wait for them. Windows on the newest Python catches a
-  # library with no Windows download for it yet (issue #14). Linux on ARM, as
-  # on a Raspberry Pi with a USB adapter; Windows on ARM has a workflow of its
-  # own (windows-arm.yml), so that it does not hold a release up. The steps
-  # mirror the test job's, less the lint, the same on every platform.
-  release-platforms:
-    name: Test on ${{ matrix.os }}, Python ${{ matrix.python }}
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # The closest to Windows 10: GitHub has no Windows 10 runners, but
-          # Server 2022 is built on it (build 20348, below the 22000 Qt takes for
-          # Windows 11), so a real window there should get windowsvista and then
-          # Fusion, as on a Windows 10 desktop -- the Qt style step says which.
-          # The tests themselves run offscreen, where Qt starts in Fusion anyway.
-          - { os: windows-2022, python: "3.14" }
-          - { os: windows-2022, python: "3.15" }
-          # Every version the README lists for Windows, beside the 3.14 tested on every push.
-          - { os: windows-latest, python: "3.12" }
-          - { os: windows-latest, python: "3.13" }
-          - { os: windows-latest, python: "3.15" }
-          - { os: ubuntu-24.04-arm, python: "3.14" }
-          - { os: ubuntu-24.04-arm, python: "3.15" }
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-python@v7
-        with:
-          python-version: ${{ matrix.python }}
-          cache: pip
-
-      - name: Install
-        run: python -m pip install --upgrade pip && python -m pip install -e ".[dev]"
-
-      # Which Qt style pycangui draws in on this runner: on windows-2022 it
-      # should be Fusion, as on Windows 10 (see the matrix).
-      - name: Qt style
-        if: runner.os == 'Windows'
-        run: python -c "from PySide6.QtWidgets import QApplication; from pycangui.ui import theme; app = QApplication([]); theme.apply(theme.SYSTEM, app); print('Qt style:', theme.style_name(app))"
-        env:
-          QT_QPA_PLATFORM: windows
-
-      - name: Install Qt's Linux dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libegl1 libxkbcommon-x11-0 libxcb-cursor0 \
-            libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 \
-            libxcb-render-util0 libxcb-shape0 libxcb-xinerama0
-
-      - name: Test
-        env:
-          QT_QPA_PLATFORM: offscreen
-        run: python -m pytest -q -n auto tests
-
-      - name: Self test
-        env:
-          QT_QPA_PLATFORM: offscreen
-        run: python -m pycangui --selftest
+    uses: ./.github/workflows/platforms.yml
 
   # The installer is only built for a release: nothing about the packaging
   # changes between tags, and nobody installs from an ordinary push. Push a
@@ -158,7 +94,7 @@ jobs:
   # the workflow by hand from the Actions tab.
   package:
     name: Windows installer
-    needs: [test, macos, release-platforms]
+    needs: [test, platforms]
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     # Publishing the release is the one write in the workflow. The repository
@@ -245,8 +181,8 @@ jobs:
   # files get attestations of where they were built. Each index needs a
   # publisher registered for workflow ci.yml and the environment named below.
   #
-  # After every test run, on Windows, Linux and macOS, *and* the installer
-  # build, so nothing reaches PyPI with no installer beside it. The other way
+  # After every test run but Windows on ARM's, *and* the installer build, so
+  # nothing reaches PyPI with no installer beside it. The other way
   # about can happen: the installer's release is made before this job starts,
   # so a run that stops here leaves a release with no package behind it, and
   # this job is run again rather than the tag pushed again.
@@ -258,7 +194,7 @@ jobs:
     # A plain name: GitHub shows an expression here unevaluated whenever the
     # job is skipped, which is on every ordinary push.
     name: Publish to PyPI or TestPyPI
-    needs: [test, macos, release-platforms, package]
+    needs: [test, platforms, package]
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     environment:

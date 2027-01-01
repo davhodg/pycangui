@@ -1,0 +1,88 @@
+name: More platforms
+
+# The supported systems that an ordinary push does not test: the other Pythons on
+# Windows, Windows Server 2022, macOS on Apple silicon and Intel, and Linux on
+# ARM. Windows on ARM has a workflow of its own, windows-arm.yml.
+#
+# Called by ci.yml for every release tag, every run by hand and every pull
+# request. The installer and publishing wait for it, so a release is not made
+# until all of these have passed. On its own, on demand: Actions tab > More
+# platforms > Run workflow, or
+#
+#   gh workflow run platforms.yml
+#
+# The steps mirror the test job in ci.yml, less the lint (the same on every
+# platform).
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test on ${{ matrix.name }}, Python ${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Every version the README lists for Windows, beside the 3.14 tested on
+          # every push. Server 2022 is the closest to Windows 10: GitHub has no
+          # Windows 10 runners, but Server 2022 is built on it (build 20348, below
+          # the 22000 Qt takes for Windows 11), so a real window there should get
+          # windowsvista and then Fusion, as on a Windows 10 desktop -- the Qt
+          # style step says which. The tests themselves run offscreen, where Qt
+          # starts in Fusion anyway.
+          # Each system is tested on the installer's Python and on the newest, so
+          # that moving to it holds no surprises.
+          - { name: Windows, os: windows-latest, python: "3.12" }
+          - { name: Windows, os: windows-latest, python: "3.13" }
+          - { name: Windows, os: windows-latest, python: "3.15" }
+          - { name: Windows Server 2022, os: windows-2022, python: "3.14" }
+          - { name: Windows Server 2022, os: windows-2022, python: "3.15" }
+          - { name: macOS Apple silicon, os: macos-latest, python: "3.14" }
+          - { name: macOS Apple silicon, os: macos-latest, python: "3.15" }
+          - { name: macOS Intel, os: macos-15-intel, python: "3.14" }
+          - { name: macOS Intel, os: macos-15-intel, python: "3.15" }
+          - { name: Linux ARM, os: ubuntu-24.04-arm, python: "3.14" }
+          - { name: Linux ARM, os: ubuntu-24.04-arm, python: "3.15" }
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+
+      - name: Install
+        run: python -m pip install --upgrade pip && python -m pip install -e ".[dev]"
+
+      # Which Qt style pycangui draws in on this runner: on windows-2022 it
+      # should be Fusion, as on Windows 10 (see the matrix).
+      - name: Qt style
+        if: runner.os == 'Windows'
+        run: python -c "from PySide6.QtWidgets import QApplication; from pycangui.ui import theme; app = QApplication([]); theme.apply(theme.SYSTEM, app); print('Qt style:', theme.style_name(app))"
+        env:
+          QT_QPA_PLATFORM: windows
+
+      # Qt needs a display. The tests already ask for the offscreen platform,
+      # but Linux runners also lack the X libraries Qt links against.
+      - name: Install Qt's Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libegl1 libxkbcommon-x11-0 libxcb-cursor0 \
+            libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 \
+            libxcb-render-util0 libxcb-shape0 libxcb-xinerama0
+
+      - name: Test
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m pytest -q -n auto tests
+
+      - name: Self test
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m pycangui --selftest
