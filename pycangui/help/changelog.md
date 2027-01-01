@@ -9,6 +9,10 @@ since the last version, and comes out in the next one.
 
 ## [Unreleased]
 
+### Changed
+
+- What **Ctrl+Shift+F1** shows says what it is a list of and how to close it.
+
 ## [0.9.0] - 2026-12-30
 
 ### Added

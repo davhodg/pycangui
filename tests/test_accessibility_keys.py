@@ -308,8 +308,7 @@ def test_the_greyed_controls_nearest_the_focus_are_explained(app):
     other.setEnabled(False)
     other.setToolTip("elsewhere")
     said, _where = explain.greyed(box)
-    assert "Send" in said and "needs a node" in said
-    assert "never shown" not in said and "elsewhere" not in said
+    assert said == f"{explain.GREYED_TITLE}\n\nSend: needs a node"
     waiting.setEnabled(True)
     assert "elsewhere" in explain.greyed(box)[0], "then whatever is further off"
     other.setEnabled(True)
