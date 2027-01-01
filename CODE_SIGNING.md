@@ -73,7 +73,11 @@ In practice that means four things, each asked for:
 it to as a fault to report.
 
 pycangui talks to CAN adapters and the equipment on the bus, which is what it is for; a bus is
-not a networked system in this sense, and nothing read from one is sent anywhere else.
+not a networked system in this sense. What is read from one goes to other programs only when you
+connect a `udp_multicast` channel or choose signals to send to pyscopegui. Both use UDP multicast,
+which stays on this computer unless you choose *Local network* in *Tools > Settings > UDP
+multicast*, and then goes no further than the same network segment. An adapter that is itself on
+the network, such as a CANsub, is looked for and reached over it when you choose its interface.
 
 The services those contact have privacy policies of their own: GitHub's [Privacy
 Statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement)
