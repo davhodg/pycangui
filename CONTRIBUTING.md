@@ -96,14 +96,15 @@ pycangui, and these pages are where to look up exactly what an object offers.
 ## Continuous integration
 
 `.github/workflows/ci.yml` runs the tests and lint on every push, to any branch, so work is
-tested where it is done before it reaches master: the latest and the newest Python on Windows
-and Linux, Windows Server 2022 as the closest to Windows 10, and every supported Python down to
-the oldest on Linux, since bugs that only appear on the floor are real but rarely platform
-specific. `.github/workflows/macos.yml` runs the tests on macOS, Apple silicon and Intel, for a
-pull request, a release tag and a run by hand from the Actions tab, so ordinary pushes do not
-wait for two Macs. The installer is built only for a release -- push a `v*` tag, or start the
-workflow by hand. `.github/workflows/windows-arm.yml` tries Windows on ARM for each release tag
-and by hand, on its own so that it does not hold a release up.
+tested where it is done before it reaches master: Python 3.14 on Windows, and every supported
+Python on Linux, since bugs that only appear on the oldest are real but rarely platform specific.
+
+For a release -- push a `v*` tag, or start the workflow by hand from the Actions tab -- it also
+tests the other supported Pythons on Windows, Windows Server 2022 as the closest to Windows 10,
+Linux on ARM, and macOS on Apple silicon and Intel (`.github/workflows/macos.yml`, which a pull
+request runs too). The installer is built, and anything published, only once all of them have
+passed. `.github/workflows/windows-arm.yml` tries Windows on ARM for each release tag and by hand,
+on its own so that it does not hold a release up.
 
 ## Building the Windows installer
 

@@ -20,14 +20,13 @@ permissions:
   contents: read
 
 jobs:
-  # Both ends of the supported range. The current Python runs on both
-  # platforms, because platform differences (Qt, threads, drivers) are what
-  # actually bite; the newest, still in its first releases, runs on Linux here
-  # and on Windows for releases (release-platforms below). The oldest supported Python runs on Linux: bugs that appear
-  # only on the floor are real -- 3.12 and 3.13 evaluate annotations eagerly,
-  # which broke the hook stubs while 3.14 hid it -- but they are rarely
-  # platform specific. macOS runs from macos.yml, for pull requests, releases
-  # and runs by hand (the macos job below).
+  # Every push: Windows once, on the installer's Python, and Linux, whose runners
+  # are quick, on every supported Python. Bugs that appear only on the oldest
+  # are real -- 3.12 and 3.13 evaluate annotations eagerly, which broke the
+  # hook stubs while 3.14 hid it -- but they are rarely platform specific. The
+  # other Windows versions, Linux on ARM and macOS run before a release
+  # (release-platforms and macos below), and nothing is published until they
+  # have passed.
   test:
     name: Test on ${{ matrix.os }}, Python ${{ matrix.python }}
     runs-on: ${{ matrix.os }}
@@ -36,14 +35,6 @@ jobs:
       matrix:
         include:
           - { os: windows-latest, python: "3.14" }
-          # The closest to Windows 10: GitHub has no Windows 10 runners, but
-          # Server 2022 is built on it (build 20348, below the 22000 Qt takes for
-          # Windows 11), so a real window there should get windowsvista and then
-          # Fusion, as on a Windows 10 desktop -- the Qt style step says which.
-          # The tests themselves run offscreen, where Qt starts in Fusion anyway.
-          - { os: windows-2022, python: "3.14" }
-          # The newest Python. On Windows it runs for releases only (see
-          # release-platforms below); Linux tries it on every push.
           - { os: ubuntu-latest, python: "3.15" }
           - { os: ubuntu-latest, python: "3.14" }
           - { os: ubuntu-latest, python: "3.13" }  # what current Debian, Ubuntu and Fedora ship
@@ -63,14 +54,6 @@ jobs:
         run: |
           python -m ruff check pycangui tests build/check_build.py build/notices.py
           python -m ruff format --check pycangui tests
-
-      # Which Qt style pycangui draws in on this runner: on windows-2022 it
-      # should be Fusion, as on Windows 10 (see the matrix).
-      - name: Qt style
-        if: runner.os == 'Windows'
-        run: python -c "from PySide6.QtWidgets import QApplication; from pycangui.ui import theme; app = QApplication([]); theme.apply(theme.SYSTEM, app); print('Qt style:', theme.style_name(app))"
-        env:
-          QT_QPA_PLATFORM: windows
 
       # Qt needs a display. The tests already ask for the offscreen platform,
       # but Linux runners also lack the X libraries Qt links against.
@@ -119,6 +102,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # The closest to Windows 10: GitHub has no Windows 10 runners, but
+          # Server 2022 is built on it (build 20348, below the 22000 Qt takes for
+          # Windows 11), so a real window there should get windowsvista and then
+          # Fusion, as on a Windows 10 desktop -- the Qt style step says which.
+          # The tests themselves run offscreen, where Qt starts in Fusion anyway.
+          - { os: windows-2022, python: "3.14" }
           # Every version the README lists for Windows, beside the 3.14 tested on every push.
           - { os: windows-latest, python: "3.12" }
           - { os: windows-latest, python: "3.13" }
@@ -134,6 +123,14 @@ jobs:
 
       - name: Install
         run: python -m pip install --upgrade pip && python -m pip install -e ".[dev]"
+
+      # Which Qt style pycangui draws in on this runner: on windows-2022 it
+      # should be Fusion, as on Windows 10 (see the matrix).
+      - name: Qt style
+        if: runner.os == 'Windows'
+        run: python -c "from PySide6.QtWidgets import QApplication; from pycangui.ui import theme; app = QApplication([]); theme.apply(theme.SYSTEM, app); print('Qt style:', theme.style_name(app))"
+        env:
+          QT_QPA_PLATFORM: windows
 
       - name: Install Qt's Linux dependencies
         if: runner.os == 'Linux'
@@ -159,7 +156,7 @@ jobs:
   # the workflow by hand from the Actions tab.
   package:
     name: Windows installer
-    needs: test
+    needs: [test, macos, release-platforms]
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     # Publishing the release is the one write in the workflow. The repository
@@ -249,9 +246,8 @@ jobs:
   # After every test run, on Windows, Linux and macOS, *and* the installer
   # build, so nothing reaches PyPI with no installer beside it. The other way
   # about can happen: the installer's release is made before this job starts,
-  # and does not wait for macOS, so a run that stops here leaves a release with
-  # no package behind it, and this job is run again rather than the tag pushed
-  # again.
+  # so a run that stops here leaves a release with no package behind it, and
+  # this job is run again rather than the tag pushed again.
   #
   # Both environments require a review (repository Settings > Environments),
   # which only the maintainer can give, and the job waits for that approval
