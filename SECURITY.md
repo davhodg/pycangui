@@ -25,4 +25,8 @@ through pycangui without your say: from a file meant to be data (a DBC, EDS, A2L
 firmware image), from another user on the same computer, or by a plugin installed although it
 does not match its list's checksum.
 
+pycangui goes online only when asked: *Help > Check for updates*, *Check for plugins* and
+installing one in *Install and manage plugins*, installing with pip the MDF reader or what a
+plugin needs, and opening a web page you chose. Anything else is a fault to report.
+
 Workspaces, hook files, scripts and plugins are code, and run as code: that is by design.

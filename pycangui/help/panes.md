@@ -92,6 +92,13 @@ clearing DTCs takes the freeze frames with them, that an RPDO needs the node's
 configuration read first. The obvious ones -- Clear, Remove, Connect -- are
 left alone, since a tooltip repeating its label is noise.
 
+From the keyboard, **Ctrl+F1** shows the explanation of whatever has the focus, in any window
+and in an open menu; pressed again, it goes away. **Ctrl+Shift+F1** explains the greyed controls
+near it, which the keyboard passes over. Both are on the *Help* menu.
+
+On a button with an arrow beside it, such as **Replay** or **Unlock**, **Alt+Down** or **F4**
+opens what is under the arrow, as it opens the list of a drop-down; **Space** presses the button.
+
 ## Column widths
 
 *Tools > Settings > Column widths* decides how wide the columns of the lists are

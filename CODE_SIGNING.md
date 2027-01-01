@@ -58,20 +58,29 @@ request it raises is approved by an approver before anything is signed.
 This program will not transfer any information to other networked systems unless specifically
 requested by the user or the person installing or operating it.
 
-In practice that means three things, each asked for: *Help > Check for updates* (which asks
-GitHub, or PyPI for a pip installation, for the latest version), opening a web page you chose,
-and installing the optional MDF reader from PyPI after you agree to it. [SECURITY.md](SECURITY.md)
-lists them too, and treats pycangui going online when you did not ask it to as a fault to
-report.
+In practice that means four things, each asked for:
+
+- *Help > Check for updates*, which asks GitHub, or PyPI for a pip installation, for the
+  latest version;
+- *Install and manage plugins*, when you press **Check for plugins**, **Install** or
+  **Update...**: it reads pycangui's list of plugins on GitHub and any other list it includes or
+  you added, and downloads the plugin you chose from the address its list gives;
+- installing from PyPI, after you agree to it, the optional MDF reader or the packages a
+  plugin needs;
+- opening a web page you chose.
+
+[SECURITY.md](SECURITY.md) lists them too, and treats pycangui going online when you did not ask
+it to as a fault to report.
 
 pycangui talks to CAN adapters and the equipment on the bus, which is what it is for; a bus is
 not a networked system in this sense, and nothing read from one is sent anywhere else.
 
-The services those three contact have privacy policies of their own: GitHub's
-[Privacy Statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement)
-for checking for updates to the installed build or a source folder, and the Python Software
-Foundation's [Privacy Notice](https://policies.python.org/python.org/Privacy-Notice/) for PyPI,
-for checking for updates to a pip installation and for installing the MDF reader.
+The services those contact have privacy policies of their own: GitHub's [Privacy
+Statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement)
+for checking for updates to the installed build or a source folder and for plugins, and the Python
+Software Foundation's [Privacy Notice](https://policies.python.org/python.org/Privacy-Notice/) for
+PyPI, for checking for updates to a pip installation and for installing packages. A plugin list or a
+plugin kept anywhere else is under the policy of whoever publishes it.
 
 ## Changes to the system, and uninstalling
 
@@ -81,7 +90,8 @@ installed, and pycangui is only added to *Open with* -- the default is left alon
 installs an uninstaller, which takes away the program, its shortcuts and its file
 associations.
 
-Inside pycangui, a Start menu entry, a desktop shortcut and opening `.dcf` and `.eds` files
-are added only from *Tools > Settings*, when asked for. The [README](README.md#uninstalling) says how to uninstall
-each way of installing pycangui, those two included. Your own files -- hooks, EDS files,
-settings -- are never removed by uninstalling, and the README says where they are.
+Inside pycangui, a Start menu entry, a desktop shortcut and opening `.dcf` and `.eds` files are
+added only from *Tools > Settings*, when asked for. The
+[manual](pycangui/help/about.md#uninstalling) says how to uninstall each way of installing
+pycangui, those two included. Your own files -- hooks, EDS files, settings -- are never removed
+by uninstalling, and the README says where they are.

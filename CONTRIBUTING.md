@@ -20,6 +20,10 @@ the linter must pass.
 `pycangui/help/changelog.md`, in the group it belongs to: Added, Changed, Deprecated, Removed,
 Fixed or Security. A release's description is taken from it.
 
+**The manual says what the application does.** It is the Markdown in `pycangui/help`, shown
+under *Help > Documentation* and read as it is on GitHub. A change to how something behaves
+changes its page.
+
 **Anything that can disturb equipment asks first.** Joining a bus, transmitting, replaying,
 writing to a device and enabling a drive all go through pycangui's confirmations. A new action of
 that kind does the same.
